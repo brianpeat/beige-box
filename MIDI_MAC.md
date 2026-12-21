@@ -25,7 +25,10 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Deluxe Music Construction Set 2.5, MIDI in | Works |
 | System 7.6.1 (stock install) | Works |
 | System 7.5.x | Works |
-| Shared folder with the host (`extfs`) | Works on System 7.6 and later (needs File System Manager 1.2) |
+| Shared folder with the host (`extfs`) | Works on System 7.6 and later (needs File System Manager 1.2); open windows update on their own |
+| Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, modern .dmg) |
+| Drag and drop from the host | Works |
+| Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
 | Apps that use the Serial Driver instead of the chip | Bridged too (not widely tested) |
 | OMS, MIDI Manager, FreeMIDI | Not tested yet |
 | Mac OS 8.x | Not tested yet |
@@ -88,8 +91,8 @@ so it runs on Macs that have them installed.
 Open `Midi Mac.app`. On first run it opens **Midi Mac Settings**: choose your ROM
 file, add your startup disk image, and click **Save and Start**.
 
-To change settings later, choose **Midi Mac > Settings…** (Command-comma) while
-Midi Mac is running. Changes take effect the next time Midi Mac starts. You can
+To change settings later, choose **Midi Mac > Settings…** (Command-comma) or click
+the gear in the window's title bar while Midi Mac is running. Changes take effect the next time Midi Mac starts. You can
 also open the panel without starting the emulator:
 
 ```
@@ -103,6 +106,36 @@ printer ports (MIDI or off, with optional port names) and network access.
 Settings are stored in `~/Library/Application Support/Midi Mac/prefs`, along with
 a `Shared` folder. Anything you put in the shared folder appears on the old Mac as
 a disk called **Shared**.
+
+### The title bar and the Disks menu
+
+The emulator window has three buttons at the right of its title bar, also in the
+**Disks** menu:
+
+- **Mount Disk Image** (disk with a plus): mounts images on the old Mac's desktop
+  while it runs, without adding them to Settings. Up to four at a time. CD images
+  (.iso, .cdr, .toast) mount read-only. Modern .dmg images are converted to a plain
+  copy in `~/Library/Application Support/Midi Mac/Converted` first. To remove an
+  image, drag it to the Trash or choose **Put Away** on the old Mac.
+- **Open Shared Folder** (folder): shows the shared folder in the Finder.
+- **Settings** (gear).
+
+Disk Copy images (.img, .image, .smi) are not mounted directly: copy them to the
+Shared disk and open them with Disk Copy on the old Mac.
+
+### Drag and drop
+
+Drop a disk image on the window to mount it. Drop any other file or folder to copy
+it to the Shared disk, keeping its resource fork, type and creator. Hold Option
+while dropping to copy a disk image instead of mounting it. Files added to the
+shared folder on the host show up in open windows on the old Mac within a few
+seconds.
+
+### Screen sizes
+
+The Monitors control panel (Options…) lists every standard size up to your
+display's size, so you can switch without restarting. The size in Settings is the
+one used at startup.
 
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.

@@ -29,10 +29,13 @@
 #include "sysdeps.h"
 
 #include <string.h>
+#include <pthread.h>
+#include <string>
 #include <vector>
 
 #ifndef NO_STD_NAMESPACE
 using std::vector;
+using std::string;
 #endif
 
 #include "cpu_emulation.h"
@@ -72,8 +75,8 @@ const uint8 DiskIcon[258] = {
 
 // Struct for each drive
 struct disk_drive_info {
-	disk_drive_info() : num(0), fh(NULL), start_byte(0), read_only(false), status(0) {}
-	disk_drive_info(void *fh_, bool ro) : num(0), fh(fh_), read_only(ro), status(0) {}
+	disk_drive_info() : num(0), fh(NULL), start_byte(0), read_only(false), status(0), slot(false) {}
+	disk_drive_info(void *fh_, bool ro) : num(0), fh(fh_), read_only(ro), status(0), slot(false) {}
 
 	void close_fh(void) { Sys_close(fh); }
 
@@ -84,6 +87,7 @@ struct disk_drive_info {
 	bool to_be_mounted;	// Flag: drive must be mounted in accRun
 	bool read_only;		// Flag: force write protection
 	uint32 status;		// Mac address of drive status record
+	bool slot;			// Flag: removable slot for images inserted at run time
 };
 
 // List of drives handled by this driver
@@ -95,6 +99,17 @@ uint32 DiskIconAddr;
 
 // Flag: Control(accRun) has been called, interrupt routine is now active
 static bool acc_run_called = false;
+
+// Disk images waiting to be inserted into a free slot (any thread may queue them)
+static const int NUM_IMAGE_SLOTS = 4;
+struct pending_image {
+	string path;
+	bool read_only;
+};
+static vector<pending_image> pending_images;
+static pthread_mutex_t pending_lock = PTHREAD_MUTEX_INITIALIZER;
+static void (*insert_failed_callback)(const char *path, const char *reason) = NULL;
+static void insert_pending_images(void);
 
 
 /*
@@ -168,6 +183,13 @@ void DiskInit(void)
 		if (fh)
 			drives.push_back(disk_drive_info(fh, SysIsReadOnly(fh)));
 	}
+
+	// Empty slots for disk images inserted while running
+	for (int i = 0; i < NUM_IMAGE_SLOTS; i++) {
+		disk_drive_info slot;
+		slot.slot = true;
+		drives.push_back(slot);
+	}
 }
 
 
@@ -179,7 +201,8 @@ void DiskExit(void)
 {
 	drive_vec::iterator info, end = drives.end();
 	for (info = drives.begin(); info != end; ++info)
-		info->close_fh();
+		if (info->fh)
+			info->close_fh();
 	drives.clear();
 }
 
@@ -221,6 +244,9 @@ static void mount_mountable_volumes(void)
 	drive_vec::iterator info, end = drives.end();
 	for (info = drives.begin(); info != end; ++info) {
 
+		if (info->status == 0 || info->fh == NULL)
+			continue;
+
 		// Disk in drive?
 		if (!ReadMacInt8(info->status + dsDiskInPlace)) {
 
@@ -261,7 +287,7 @@ int16 DiskOpen(uint32 pb, uint32 dce)
 		info->num = FindFreeDriveNumber(1);
 		info->to_be_mounted = false;
 
-		if (info->fh) {
+		if (info->fh || info->slot) {
 
 			// Allocate drive status record
 			M68kRegisters r;
@@ -276,7 +302,9 @@ int16 DiskOpen(uint32 pb, uint32 dce)
 			WriteMacInt16(info->status + dsQType, hard20);
 			WriteMacInt8(info->status + dsInstalled, 1);
 			bool disk_in_place = false;
-			if (SysIsFixedDisk(info->fh)) {
+			if (info->fh == NULL) {
+				// Empty image slot
+			} else if (SysIsFixedDisk(info->fh)) {
 				WriteMacInt8(info->status + dsDiskInPlace, 8);	// Fixed disk
 				disk_in_place = true;
 			} else if (SysIsDiskInserted(info->fh)) {
@@ -408,6 +436,11 @@ int16 DiskControl(uint32 pb, uint32 dce)
 			} else if (ReadMacInt8(info->status + dsDiskInPlace) > 0) {
 				SysEject(info->fh);
 				WriteMacInt8(info->status + dsDiskInPlace, 0);
+				if (info->slot) {
+					// Image inserted at run time: close it and free the slot
+					info->close_fh();
+					info->fh = NULL;
+				}
 			}
 			return noErr;
 
@@ -542,5 +575,74 @@ void DiskInterrupt(void)
 	if (!acc_run_called)
 		return;
 
+	insert_pending_images();
 	mount_mountable_volumes();
+}
+
+
+/*
+ *  Insert a disk image into a free slot while running (any thread).
+ *  The image is opened and mounted at the next disk interrupt (within a second).
+ */
+
+void DiskInsertImage(const char *path, bool read_only)
+{
+	pending_image p;
+	p.path = path;
+	p.read_only = read_only;
+	pthread_mutex_lock(&pending_lock);
+	pending_images.push_back(p);
+	pthread_mutex_unlock(&pending_lock);
+}
+
+void DiskSetInsertFailedCallback(void (*callback)(const char *path, const char *reason))
+{
+	insert_failed_callback = callback;
+}
+
+// Is this image file already open in a drive?
+static bool image_in_use(const char *path)
+{
+	drive_vec::iterator info, end = drives.end();
+	for (info = drives.begin(); info != end; ++info)
+		if (info->fh && SysIsSameFile(info->fh, path))
+			return true;
+	return false;
+}
+
+static void insert_pending_images(void)
+{
+	pthread_mutex_lock(&pending_lock);
+	vector<pending_image> todo;
+	todo.swap(pending_images);
+	pthread_mutex_unlock(&pending_lock);
+
+	for (size_t i = 0; i < todo.size(); i++) {
+		const char *path = todo[i].path.c_str();
+		const char *reason = NULL;
+		if (image_in_use(path)) {
+			reason = "This disk image is already in use.";
+		} else {
+			drive_vec::iterator info, end = drives.end();
+			for (info = drives.begin(); info != end; ++info)
+				if (info->slot && info->fh == NULL && info->status)
+					break;
+			if (info == end) {
+				reason = "All disk slots are in use. Eject a disk first.";
+			} else {
+				void *fh = Sys_open(path, todo[i].read_only);
+				if (fh == NULL) {
+					reason = "The disk image could not be opened.";
+				} else {
+					info->fh = fh;
+					WriteMacInt8(info->status + dsDiskInPlace, 0);
+					DiskMountVolume(fh);
+					info->read_only = todo[i].read_only || SysIsReadOnly(fh);
+					WriteMacInt8(info->status + dsWriteProt, info->read_only ? 0x80 : 0);
+				}
+			}
+		}
+		if (reason && insert_failed_callback)
+			insert_failed_callback(path, reason);
+	}
 }

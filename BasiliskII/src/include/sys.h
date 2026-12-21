@@ -58,6 +58,7 @@ extern loff_t SysGetFileSize(void *fh);
 extern void SysEject(void *fh);
 extern bool SysFormat(void *fh);
 extern bool SysIsReadOnly(void *fh);
+extern bool SysIsSameFile(void *fh, const char *path);
 extern bool SysIsFixedDisk(void *fh);
 extern bool SysIsDiskInserted(void *fh);
 

@@ -962,6 +962,22 @@ bool SysIsFixedDisk(void *arg)
 
 
 /*
+ *  Check if a file handle refers to the file at this path
+ */
+
+bool SysIsSameFile(void *arg, const char *path)
+{
+	mac_file_handle *fh = (mac_file_handle *)arg;
+	if (!fh || !fh->name || !path)
+		return false;
+	struct stat a, b;
+	if (stat(fh->name, &a) != 0 || stat(path, &b) != 0)
+		return false;
+	return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+
+/*
  *  Check if a disk is inserted in the drive (always true for files)
  */
 

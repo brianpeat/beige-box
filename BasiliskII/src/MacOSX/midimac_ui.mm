@@ -1,0 +1,457 @@
+/*
+ *  midimac_ui.mm - Midi Mac's macOS integration (menus, title bar buttons,
+ *                  drag and drop, disk image mounting, shared folder watching)
+ *
+ *  Midi Mac (Basilisk II) is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ *
+ *  - "Settings..." opens Midi Mac Settings.app (in the bundle's Resources) on the
+ *    prefs file this emulator was started with.
+ *  - "Disks" menu and title bar buttons: mount a disk image, open the shared
+ *    folder, settings.
+ *  - Dropping a disk image on the window mounts it; dropping anything else
+ *    copies it into the shared folder (hold Option to copy an image too).
+ *    Modern .dmg images are converted to a plain image first.
+ *  - Changes in the shared folder are passed to the emulated Finder.
+ */
+
+#import <Cocoa/Cocoa.h>
+#include <CoreServices/CoreServices.h>
+#include <copyfile.h>
+#include <mach-o/dyld.h>
+#include <sys/stat.h>
+#include <initializer_list>
+
+#include "sysdeps.h"
+#include "disk.h"
+#include "extfs.h"
+#include "midimac_ui.h"
+
+static NSString *prefs_file = nil;
+static NSWindow *emulator_window = nil;
+
+
+/*
+ *  Helpers
+ */
+
+static NSString *bundle_resource(NSString *name)
+{
+	char exe[4096];
+	uint32_t size = sizeof(exe);
+	if (_NSGetExecutablePath(exe, &size) != 0)
+		return nil;
+	NSString *macos = [[NSString stringWithUTF8String:exe] stringByDeletingLastPathComponent];
+	return [[[macos stringByDeletingLastPathComponent]
+		stringByAppendingPathComponent:@"Resources"] stringByAppendingPathComponent:name];
+}
+
+static NSString *shared_folder(void)
+{
+	const char *p = ExtFSRootPath();
+	if (p == NULL || *p == 0)
+		return nil;
+	NSString *s = [NSString stringWithUTF8String:p];
+	BOOL dir = NO;
+	if (![[NSFileManager defaultManager] fileExistsAtPath:s isDirectory:&dir] || !dir)
+		return nil;
+	return s;
+}
+
+static void show_alert(NSString *title, NSString *text)
+{
+	dispatch_async(dispatch_get_main_queue(), ^{
+		NSAlert *a = [[NSAlert alloc] init];
+		a.messageText = title;
+		a.informativeText = text;
+		if (emulator_window && emulator_window.visible && emulator_window.attachedSheet == nil)
+			[a beginSheetModalForWindow:emulator_window completionHandler:nil];
+		else
+			[a runModal];
+	});
+}
+
+
+/*
+ *  Disk image detection
+ */
+
+enum image_kind {
+	IMAGE_NONE,			// Not a disk image we can mount
+	IMAGE_MOUNTABLE,	// HFS volume or partitioned disk (raw)
+	IMAGE_HFS_PLUS,		// Mac OS Extended: System 7 cannot read it
+	IMAGE_UDIF,			// Modern .dmg: convert first
+	IMAGE_DISK_COPY		// Disk Copy 4.2 / NDIF image: open with Disk Copy inside the Mac
+};
+
+static image_kind classify_image(NSString *path)
+{
+	NSFileHandle *f = [NSFileHandle fileHandleForReadingAtPath:path];
+	if (f == nil)
+		return IMAGE_NONE;
+	NSData *head = [f readDataOfLength:2048];
+	unsigned long long size = [f seekToEndOfFile];
+	NSData *tail = nil;
+	if (size >= 512) {
+		[f seekToFileOffset:size - 512];
+		tail = [f readDataOfLength:512];
+	}
+	[f closeFile];
+	const uint8 *h = (const uint8 *)head.bytes;
+	NSUInteger n = head.length;
+
+	if (tail.length == 512 && memcmp(tail.bytes, "koly", 4) == 0)
+		return IMAGE_UDIF;
+	if (n >= 1026 && h[1024] == 'B' && h[1025] == 'D')
+		return IMAGE_MOUNTABLE;
+	if (n >= 1026 && ((h[1024] == 'H' && h[1025] == '+') || (h[1024] == 'H' && h[1025] == 'X')))
+		return IMAGE_HFS_PLUS;
+	if (n >= 514 && ((h[0] == 'E' && h[1] == 'R') || (h[512] == 'P' && h[513] == 'M')))
+		return IMAGE_MOUNTABLE;
+	// Disk Copy 4.2: name length < 64 at 0, "private" word 0x0100 at 0x52
+	if (n >= 84 && h[0] < 64 && h[0x52] == 0x01 && h[0x53] == 0x00)
+		return IMAGE_DISK_COPY;
+	NSString *ext = path.pathExtension.lowercaseString;
+	if ([@[@"img", @"image", @"smi", @"dc42"] containsObject:ext])
+		return IMAGE_DISK_COPY;
+	return IMAGE_NONE;
+}
+
+static bool is_cd_image(NSString *path)
+{
+	return [@[@"iso", @"toast", @"cdr", @"cdrom"] containsObject:path.pathExtension.lowercaseString];
+}
+
+
+/*
+ *  Copying into the shared folder
+ */
+
+static void copy_to_shared(NSString *path)
+{
+	NSString *shared = shared_folder();
+	if (shared == nil) {
+		show_alert(@"No shared folder",
+			@"Choose a shared folder in Midi Mac Settings to copy files into the emulated Mac.");
+		return;
+	}
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		NSString *name = path.lastPathComponent;
+		NSString *dest = [shared stringByAppendingPathComponent:name];
+		NSString *base = name.stringByDeletingPathExtension, *ext = name.pathExtension;
+		for (int i = 2; [[NSFileManager defaultManager] fileExistsAtPath:dest]; i++) {
+			NSString *n = [NSString stringWithFormat:@"%@ %d", base, i];
+			dest = [shared stringByAppendingPathComponent:ext.length ? [n stringByAppendingPathExtension:ext] : n];
+		}
+		// copyfile keeps resource forks and Finder info (type, creator, icons)
+		BOOL dir = NO;
+		[[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir];
+		copyfile_flags_t flags = COPYFILE_ALL | (dir ? COPYFILE_RECURSIVE : 0);
+		if (copyfile(path.fileSystemRepresentation, dest.fileSystemRepresentation, NULL, flags) != 0)
+			show_alert(@"Could not copy to the shared folder", [NSString stringWithFormat:@"%@: %s", name, strerror(errno)]);
+		else
+			ExtFSHostChanged();
+	});
+}
+
+
+/*
+ *  Mounting disk images
+ */
+
+static NSString *converted_folder(void)
+{
+	NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Midi Mac/Converted"];
+	[[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+	return dir;
+}
+
+static void convert_and_mount(NSString *path)
+{
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		NSString *out = [converted_folder() stringByAppendingPathComponent:
+			[path.lastPathComponent.stringByDeletingPathExtension stringByAppendingPathExtension:@"cdr"]];
+		if (![[NSFileManager defaultManager] fileExistsAtPath:out]) {
+			NSTask *t = [[NSTask alloc] init];
+			t.launchPath = @"/usr/bin/hdiutil";
+			t.arguments = @[@"convert", path, @"-format", @"UDTO", @"-quiet", @"-o", out];
+			@try {
+				[t launch];
+				[t waitUntilExit];
+			} @catch (NSException *e) {
+			}
+			if (t.terminationStatus != 0 || ![[NSFileManager defaultManager] fileExistsAtPath:out]) {
+				show_alert(@"Could not convert the disk image",
+					[NSString stringWithFormat:@"%@ could not be converted to a plain disk image.", path.lastPathComponent]);
+				return;
+			}
+		}
+		image_kind k = classify_image(out);
+		if (k == IMAGE_MOUNTABLE)
+			DiskInsertImage(out.fileSystemRepresentation, true);
+		else if (k == IMAGE_HFS_PLUS)
+			show_alert(@"This disk uses Mac OS Extended format",
+				[NSString stringWithFormat:@"%@ uses Mac OS Extended (HFS+), which System 7 cannot read.", path.lastPathComponent]);
+		else
+			show_alert(@"No Mac disk found",
+				[NSString stringWithFormat:@"%@ does not contain a disk System 7 can read.", path.lastPathComponent]);
+	});
+}
+
+// Mount an image; returns false if the file is not a disk image at all
+static bool mount_image(NSString *path, bool explain_non_images)
+{
+	switch (classify_image(path)) {
+		case IMAGE_MOUNTABLE:
+			DiskInsertImage(path.fileSystemRepresentation, is_cd_image(path));
+			return true;
+		case IMAGE_UDIF:
+			convert_and_mount(path);
+			return true;
+		case IMAGE_HFS_PLUS:
+			show_alert(@"This disk uses Mac OS Extended format",
+				[NSString stringWithFormat:@"%@ uses Mac OS Extended (HFS+), which System 7 cannot read.", path.lastPathComponent]);
+			return true;
+		case IMAGE_DISK_COPY:
+			if (explain_non_images)
+				show_alert(@"Open this image with Disk Copy",
+					[NSString stringWithFormat:@"%@ is a Disk Copy image. Drop it on the window to copy it to the "
+						"Shared disk, then open it with Disk Copy inside the emulated Mac.", path.lastPathComponent]);
+			return false;
+		default:
+			if (explain_non_images)
+				show_alert(@"Not a disk image",
+					[NSString stringWithFormat:@"%@ is not a Mac disk image.", path.lastPathComponent]);
+			return false;
+	}
+}
+
+static void insert_failed(const char *path, const char *reason)
+{
+	NSString *name = [[NSString stringWithUTF8String:path] lastPathComponent];
+	show_alert([NSString stringWithFormat:@"Could not mount %@", name], [NSString stringWithUTF8String:reason]);
+}
+
+void MidiMacHandleDrop(const char *cpath)
+{
+	@autoreleasepool {
+		NSString *path = [NSString stringWithUTF8String:cpath];
+		bool option = ([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0;
+		BOOL dir = NO;
+		[[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir];
+		if (!dir && !option && mount_image(path, false))
+			return;
+		copy_to_shared(path);
+	}
+}
+
+
+/*
+ *  Menu and button actions
+ */
+
+@interface MidiMacActions : NSObject
+- (void)openSettings:(id)sender;
+- (void)mountImage:(id)sender;
+- (void)openShared:(id)sender;
+@end
+
+@implementation MidiMacActions
+- (void)openSettings:(id)sender
+{
+	NSString *helper = bundle_resource(@"Midi Mac Settings.app");
+	if (helper == nil || ![[NSFileManager defaultManager] fileExistsAtPath:helper] || prefs_file == nil) {
+		NSBeep();
+		return;
+	}
+	NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+	config.arguments = @[prefs_file, @"--running"];
+	config.activates = YES;
+	[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:helper]
+										  configuration:config
+									  completionHandler:nil];
+}
+
+- (void)mountImage:(id)sender
+{
+	NSOpenPanel *p = [NSOpenPanel openPanel];
+	p.canChooseFiles = YES;
+	p.canChooseDirectories = NO;
+	p.allowsMultipleSelection = YES;
+	p.message = @"Choose disk images to mount. CD images (.iso, .toast, .cdr) mount read-only; "
+		"modern .dmg images are converted first.";
+	void (^done)(NSModalResponse) = ^(NSModalResponse r) {
+		if (r != NSModalResponseOK)
+			return;
+		for (NSURL *u in p.URLs)
+			mount_image(u.path, true);
+	};
+	if (emulator_window && emulator_window.visible && emulator_window.attachedSheet == nil)
+		[p beginSheetModalForWindow:emulator_window completionHandler:done];
+	else
+		done([p runModal]);
+}
+
+- (void)openShared:(id)sender
+{
+	NSString *shared = shared_folder();
+	if (shared == nil) {
+		show_alert(@"No shared folder", @"Choose a shared folder in Midi Mac Settings.");
+		return;
+	}
+	[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:shared]];
+}
+@end
+
+static MidiMacActions *actions = nil;
+static NSMenuItem *settings_item = nil;
+
+
+/*
+ *  Shared folder watcher
+ */
+
+static FSEventStreamRef shared_stream = NULL;
+
+static void shared_changed(ConstFSEventStreamRef, void *, size_t, void *, const FSEventStreamEventFlags *,
+						   const FSEventStreamEventId *)
+{
+	ExtFSHostChanged();
+}
+
+static void watch_shared_folder(void)
+{
+	NSString *shared = shared_folder();
+	if (shared == nil || shared_stream)
+		return;
+	CFArrayRef paths = (__bridge CFArrayRef)@[shared];
+	shared_stream = FSEventStreamCreate(NULL, shared_changed, NULL, paths, kFSEventStreamEventIdSinceNow, 0.3,
+		kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagFileEvents);
+	if (shared_stream) {
+		FSEventStreamSetDispatchQueue(shared_stream, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+		FSEventStreamStart(shared_stream);
+	}
+}
+
+
+/*
+ *  Menus
+ */
+
+static NSMenuItem *add_item(NSMenu *menu, NSString *title, SEL action, NSString *key)
+{
+	NSMenuItem *i = [menu addItemWithTitle:title action:action keyEquivalent:key];
+	i.target = actions;
+	return i;
+}
+
+void MidiMacInstallMenu(const char *prefs_path)
+{
+	@autoreleasepool {
+		if (actions == nil)
+			actions = [[MidiMacActions alloc] init];
+		if (prefs_path && *prefs_path)
+			prefs_file = [[NSString alloc] initWithUTF8String:prefs_path];
+		DiskSetInsertFailedCallback(insert_failed);
+		watch_shared_folder();
+
+		NSMenu *main_menu = [NSApp mainMenu];
+		if (main_menu == nil || [main_menu numberOfItems] == 0)
+			return;
+		NSMenu *app_menu = [[main_menu itemAtIndex:0] submenu];
+
+		// Settings: take over SDL's "Settings..."/"Preferences..." item if there is one
+		if (app_menu) {
+			NSMenuItem *item = nil;
+			for (NSMenuItem *i in [app_menu itemArray]) {
+				if ([[i keyEquivalent] isEqualToString:@","] || [[i title] hasPrefix:@"Settings"] ||
+					[[i title] hasPrefix:@"Preferences"]) {
+					item = i;
+					break;
+				}
+			}
+			if (item == nil) {
+				item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@","];
+				NSInteger at = [app_menu numberOfItems] > 0 ? 1 : 0;
+				[app_menu insertItem:[NSMenuItem separatorItem] atIndex:at];
+				[app_menu insertItem:item atIndex:at + 1];
+			}
+			[item setTitle:@"Settings\u2026"];
+			[item setKeyEquivalent:@","];
+			[item setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
+			[item setTarget:actions];
+			[item setAction:@selector(openSettings:)];
+			[item setEnabled:YES];
+			settings_item = item;
+		}
+
+		// Disks menu (no key equivalents: Command keys belong to the emulated Mac)
+		if ([main_menu indexOfItemWithTitle:@"Disks"] < 0) {
+			NSMenu *disks = [[NSMenu alloc] initWithTitle:@"Disks"];
+			add_item(disks, @"Mount Disk Image\u2026", @selector(mountImage:), @"");
+			add_item(disks, @"Open Shared Folder", @selector(openShared:), @"");
+			NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Disks" action:nil keyEquivalent:@""];
+			top.submenu = disks;
+			[main_menu insertItem:top atIndex:MIN((NSInteger)1, [main_menu numberOfItems])];
+		}
+	}
+
+	// AppKit or SDL may add their own "Settings..." item after this point; drop extras
+	for (double delay : {0.5, 2.0}) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			NSMenu *app_menu = [[[NSApp mainMenu] itemAtIndex:0] submenu];
+			for (NSMenuItem *i in [[app_menu itemArray] copy]) {
+				if (i != settings_item && ([[i title] hasPrefix:@"Settings"] || [[i title] hasPrefix:@"Preferences"]))
+					[app_menu removeItem:i];
+			}
+		});
+	}
+}
+
+
+/*
+ *  Title bar buttons
+ */
+
+static NSButton *titlebar_button(NSString *symbol, NSString *tip, SEL action)
+{
+	NSImage *img = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
+	NSButton *b = [NSButton buttonWithImage:img target:actions action:action];
+	b.bordered = NO;
+	b.toolTip = tip;
+	b.imageScaling = NSImageScaleProportionallyDown;
+	[b.widthAnchor constraintEqualToConstant:26].active = YES;
+	[b.heightAnchor constraintEqualToConstant:22].active = YES;
+	return b;
+}
+
+void MidiMacWindowCreated(void *nswindow)
+{
+	@autoreleasepool {
+		NSWindow *w = (__bridge NSWindow *)nswindow;
+		if (w == nil)
+			return;
+		if (actions == nil)
+			actions = [[MidiMacActions alloc] init];
+		emulator_window = w;
+		for (NSTitlebarAccessoryViewController *c in w.titlebarAccessoryViewControllers)
+			if ([c.identifier isEqualToString:@"midimac"])
+				return;
+
+		NSStackView *stack = [NSStackView stackViewWithViews:@[
+			titlebar_button(@"externaldrive.badge.plus", @"Mount Disk Image", @selector(mountImage:)),
+			titlebar_button(@"folder", @"Open Shared Folder", @selector(openShared:)),
+			titlebar_button(@"gearshape", @"Settings", @selector(openSettings:)),
+		]];
+		stack.spacing = 4;
+		stack.edgeInsets = NSEdgeInsetsMake(0, 0, 0, 8);
+		NSTitlebarAccessoryViewController *acc = [[NSTitlebarAccessoryViewController alloc] init];
+		acc.identifier = @"midimac";
+		acc.view = stack;
+		[stack setFrameSize:stack.fittingSize];
+		acc.layoutAttribute = NSLayoutAttributeTrailing;
+		[w addTitlebarAccessoryViewController:acc];
+	}
+}

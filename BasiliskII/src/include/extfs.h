@@ -26,6 +26,10 @@ extern void ExtFSExit(void);
 
 extern void InstallExtFS(void);
 
+// The host folder changed: mark the volume modified so the Finder rescans it
+extern void ExtFSHostChanged(void);
+extern const char *ExtFSRootPath(void);
+
 extern int16 ExtFSComm(uint16 message, uint32 paramBlock, uint32 globalsPtr);
 extern int16 ExtFSHFS(uint32 vcb, uint16 selectCode, uint32 paramBlock, uint32 globalsPtr, int16 fsid);
 

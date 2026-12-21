@@ -94,7 +94,7 @@ using std::string;
 #include "prefs_editor.h"
 #include "macos_util.h"
 #if defined(__APPLE__) && defined(HAVE_FRAMEWORK_COREMIDI)
-#include "midimac_menu.h"
+#include "midimac_ui.h"
 #endif
 #include "user_strings.h"
 #include "version.h"

@@ -833,7 +833,7 @@ darwin*)
     EXTFSSRC=../MacOSX/extfs_macosx.cpp
   fi
   if [[ "x$ac_cv_framework_CoreMIDI" = "xyes" ]]; then
-    EXTRASYSSRCS="$EXTRASYSSRCS ../MacOSX/midi_coremidi.cpp ../MacOSX/midimac_menu.mm"
+    EXTRASYSSRCS="$EXTRASYSSRCS ../MacOSX/midi_coremidi.cpp ../MacOSX/midimac_ui.mm"
     CPPFLAGS="$CPPFLAGS -I../MacOSX"
   fi
   ;;

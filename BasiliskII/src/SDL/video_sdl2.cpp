@@ -42,6 +42,10 @@
 #include "sysdeps.h"
 
 #include "my_sdl.h"
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+#include <SDL_syswm.h>
+#include "midimac_ui.h"
+#endif
 #if SDL_VERSION_ATLEAST(2, 0, 0) && !SDL_VERSION_ATLEAST(3, 0, 0)
 
 #include <SDL_mutex.h>
@@ -776,6 +780,15 @@ static SDL_Surface *init_sdl_video(int width, int height, int depth, Uint32 flag
 			return NULL;
 		}
 		set_window_name();
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+		{
+			// Midi Mac: title bar buttons
+			SDL_SysWMinfo wm_info;
+			SDL_VERSION(&wm_info.version);
+			if (SDL_GetWindowWMInfo(sdl_window, &wm_info))
+				MidiMacWindowCreated((void *)wm_info.info.cocoa.window);
+		}
+#endif
 	}
 	if (flags & SDL_WINDOW_FULLSCREEN) SDL_SetWindowGrab(sdl_window, SDL_TRUE);
 	
@@ -1505,6 +1518,26 @@ bool VideoInit(bool classic)
 		{ 1600, 1200, 0x86 },
 		{ 0, }
 	};
+#elif defined(HAVE_FRAMEWORK_COREMIDI)
+	// Midi Mac: offer every common size that fits the host display, so the
+	// Monitors control panel can switch to sizes larger than the startup one
+	video_modes[] = {
+		{   -1,   -1, 0x80 },
+		{  512,  384, 0x81 },
+		{  640,  480, 0x82 },
+		{  800,  600, 0x83 },
+		{  832,  624, 0x84 },
+		{ 1024,  768, 0x85 },
+		{ 1152,  870, 0x86 },
+		{ 1280,  960, 0x87 },
+		{ 1280, 1024, 0x88 },
+		{ 1440,  900, 0x89 },
+		{ 1600, 1200, 0x8a },
+		{ 1680, 1050, 0x8b },
+		{ 1920, 1080, 0x8c },
+		{ 1920, 1200, 0x8d },
+		{ 0, }
+	};
 #else
 	video_modes[] = {
 		{   -1,   -1, 0x80 },
@@ -1529,8 +1562,15 @@ bool VideoInit(bool classic)
 			for (int i = 0; video_modes[i].w != 0; i++) {
 				const int w = video_modes[i].w;
 				const int h = video_modes[i].h;
+#if defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+				// Skip the startup size (already entry 0) and sizes larger than the display
+				if (i > 0 && ((w == default_width && h == default_height) ||
+				              w > sdl_display_width() || h > sdl_display_height()))
+					continue;
+#else
 				if (i > 0 && (w >= default_width || h >= default_height))
 					continue;
+#endif
 				for (int d = VIDEO_DEPTH_1BIT; d <= default_depth; d++)
 					add_mode(display_type, w, h, video_modes[i].resolution_id, TrivialBytesPerRow(w, (video_depth)d), d);
 			}
@@ -2296,7 +2336,11 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
 		} break;
 			
 		case SDL_DROPFILE:
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+			MidiMacHandleDrop(event->drop.file);	// Mount disk images, copy other files to the shared folder
+#else
 			CDROMDrop(event->drop.file);
+#endif
 			SDL_free(event->drop.file);
 			return EVENT_DROP_FROM_QUEUE;
 			break;

@@ -100,6 +100,7 @@ enum {
 };
 
 static uint32 fs_data = 0;		// Mac address of global data
+static uint32 mounted_vcb = 0;	// Mac address of our VCB while mounted
 
 
 // File system and volume name
@@ -1092,6 +1093,7 @@ static int16 fs_volume_mount(uint32 pb)
 	D(bug("  UTAllocateVCB() returned %d, vcb %08lx, size %d\n", r.d[0], vcb, sysVCBLength));
 	if (r.d[0] & 0xffff)
 		return (int16)r.d[0];
+	mounted_vcb = vcb;
 
 	// Init VCB
 	WriteMacInt16(vcb + vcbSigWord, 0x4244);
@@ -1146,6 +1148,8 @@ static int16 fs_unmount_vol(uint32 vcb)
 
 	// Remove and free VCB
 	D(bug("  freeing VCB\n"));
+	if (vcb == mounted_vcb)
+		mounted_vcb = 0;
 	r.a[0] = vcb;
 	Execute68k(fs_data + fsDisposeVCB, &r);
 	D(bug("  UTDisposeVCB() returned %d\n", r.d[0]));
@@ -1169,7 +1173,7 @@ static int16 fs_get_vol_info(uint32 pb, bool hfs, uint32 vcb)
 #else
 	WriteMacInt32(pb + ioVCrDate, 0);
 #endif
-	WriteMacInt32(pb + ioVLsMod, TimeToMacTime(root_stat.st_mtime));
+	WriteMacInt32(pb + ioVLsMod, vcb ? ReadMacInt32(vcb + vcbLsMod) : TimeToMacTime(root_stat.st_mtime));
 	WriteMacInt16(pb + ioVAtrb, 0);
 	WriteMacInt16(pb + ioVNmFls, 1);			//!!
 	WriteMacInt16(pb + ioVBitMap, 0);
@@ -2418,4 +2422,26 @@ int16 ExtFSHFS(uint32 vcb, uint16 selectCode, uint32 paramBlock, uint32 globalsP
 			D(bug("ExtFSHFS(%08lx, %04x, %08lx, %08lx, %d)\n", vcb, selectCode, paramBlock, globalsPtr, fsid));
 			return paramErr;
 	}
+}
+
+
+/*
+ *  Midi Mac: the host folder changed. Bump the volume's modification date; the
+ *  Finder polls it and rescans the volume's open windows when it changes.
+ */
+
+void ExtFSHostChanged(void)
+{
+	uint32 vcb = mounted_vcb;
+	if (vcb == 0)
+		return;
+	uint32 now = TimeToMacTime(time(NULL));
+	if (now <= ReadMacInt32(vcb + vcbLsMod))
+		now = ReadMacInt32(vcb + vcbLsMod) + 1;
+	WriteMacInt32(vcb + vcbLsMod, now);
+}
+
+const char *ExtFSRootPath(void)
+{
+	return PrefsFindString("extfs");
 }
