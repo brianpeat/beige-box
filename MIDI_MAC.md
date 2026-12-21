@@ -79,26 +79,38 @@ cd ../../..
 MidiMac/make_app.sh
 ```
 
-This writes `build/Midi Mac.app`. The app links against the Homebrew libraries,
+This writes `build/Midi Mac.app`, with the Settings panel (`MidiMac/Settings/main.swift`,
+built with `swiftc`) inside it. The app links against the Homebrew libraries,
 so it runs on Macs that have them installed.
 
 ## Using it
 
-Open `Midi Mac.app`. On first run it creates
-`~/Library/Application Support/Midi Mac/` with a default `prefs` file and a
-`Shared` folder, and asks for:
+Open `Midi Mac.app`. On first run it opens **Midi Mac Settings**: choose your ROM
+file, add your startup disk image, and click **Save and Start**.
 
-- `Mac.ROM`: your ROM file
-- `Macintosh HD.dsk`: your startup disk image
+To change settings later, choose **Midi Mac > Settings…** (Command-comma) while
+Midi Mac is running. Changes take effect the next time Midi Mac starts. You can
+also open the panel without starting the emulator:
 
-Put them in that folder (or edit `prefs` to point to your own files) and open the
-app again. Anything you put in `Shared` appears on the old Mac as a disk called
-**Shared**.
+```
+"Midi Mac.app/Contents/MacOS/midimac" --settings
+```
+
+The Settings panel covers the ROM, disk images (in startup order, each optionally
+read-only), the shared folder, memory, screen size and colors, the modem and
+printer ports (MIDI or off, with optional port names) and network access.
+
+Settings are stored in `~/Library/Application Support/Midi Mac/prefs`, along with
+a `Shared` folder. Anything you put in the shared folder appears on the old Mac as
+a disk called **Shared**.
 
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
 
-### MIDI settings in `prefs`
+### Editing `prefs` by hand
+
+The Settings panel keeps any lines it does not manage, so you can add other
+Basilisk II settings by hand.
 
 | Line | Meaning |
 |---|---|

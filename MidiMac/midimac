@@ -1,7 +1,9 @@
 #!/bin/sh
 # Midi Mac launcher.
 # Uses ~/Library/Application Support/Midi Mac/prefs unless --config is given.
-# On first run it creates that folder, a default prefs file and a Shared folder.
+# On first run it creates that folder, a default prefs file and a Shared folder,
+# and opens Midi Mac Settings if no ROM has been chosen yet.
+# "midimac --settings" opens Midi Mac Settings without starting the emulator.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 RES="$DIR/../Resources"
 SUPPORT="$HOME/Library/Application Support/Midi Mac"
@@ -16,11 +18,13 @@ if [ ! -f "$PREFS" ]; then
   sed "s|@SUPPORT@|$SUPPORT|g" "$RES/prefs.template" > "$PREFS"
 fi
 
+APP="$(cd "$DIR/../.." && pwd)"
+SETTINGS="$RES/Midi Mac Settings.app"
 ROM="$(sed -n 's/^rom //p' "$PREFS" | head -1)"
+case " $* " in *" --settings "*) exec /usr/bin/open -n "$SETTINGS" --args "$PREFS" ;; esac
 if [ ! -f "$ROM" ]; then
-  /usr/bin/osascript -e 'display dialog "Midi Mac needs a Macintosh ROM file and a startup disk.\n\nPut a Quadra 650 ROM named \"Mac.ROM\" and a System 7 hard disk image named \"Macintosh HD.dsk\" in the folder that opens next, or edit the prefs file there to point to your own files." buttons {"Open Folder"} default button 1 with title "Midi Mac"' >/dev/null 2>&1
-  /usr/bin/open "$SUPPORT"
-  exit 0
+  # First run (or the ROM moved): set things up, then start from the panel
+  exec /usr/bin/open -n "$SETTINGS" --args "$PREFS" --start "$APP"
 fi
 
 exec "$DIR/BasiliskII" --config "$PREFS" "$@"

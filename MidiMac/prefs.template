@@ -1,5 +1,4 @@
-rom @SUPPORT@/Mac.ROM
-disk @SUPPORT@/Macintosh HD.dsk
+rom 
 extfs @SUPPORT@/Shared
 ramsize 14680064
 modelid 14
@@ -13,3 +12,4 @@ nocdrom true
 ether slirp
 scale_nearest true
 scale_integer true
+title Midi Mac
