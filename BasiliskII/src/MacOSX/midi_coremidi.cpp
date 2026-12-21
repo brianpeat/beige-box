@@ -1,0 +1,471 @@
+/*
+ *  midi_coremidi.cpp - Bridge an emulated serial port to CoreMIDI virtual ports
+ *
+ *  Midi Mac (C) 2026, based on Basilisk II (C) 1997-2008 Christian Bauer
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ */
+
+#include <CoreMIDI/CoreMIDI.h>
+#include <CoreFoundation/CoreFoundation.h>
+
+#include <sys/socket.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "midi_coremidi.h"
+
+// The classic MIDIPacketList API is deprecated in favor of UMP event lists,
+// but it is still supported and maps one-to-one onto a MIDI 1.0 byte stream.
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+
+/*
+ *  Byte stream parser
+ */
+
+void MIDIStreamParserReset(MIDIStreamParser *p)
+{
+	memset(p, 0, sizeof(*p));
+}
+
+static void flush_sysex(MIDIStreamParser *p, MIDIEmitFunc emit, void *ctx)
+{
+	if (p->sysex_len > 0) {
+		emit(p->sysex, p->sysex_len, ctx);
+		p->sysex_len = 0;
+	}
+}
+
+// Number of bytes (including status) in a message with this status byte,
+// or 0 for status bytes that are complete on their own handling elsewhere.
+static int message_length(unsigned char status)
+{
+	if (status < 0xf0) {
+		unsigned char type = status & 0xf0;
+		return (type == 0xc0 || type == 0xd0) ? 2 : 3;
+	}
+	switch (status) {
+		case 0xf1: return 2;	// MTC quarter frame
+		case 0xf2: return 3;	// Song position pointer
+		case 0xf3: return 2;	// Song select
+		default:   return 1;	// F4, F5 (undefined), F6 (tune request)
+	}
+}
+
+void MIDIStreamParserFeed(MIDIStreamParser *p, const unsigned char *data, int len,
+                          MIDIEmitFunc emit, void *ctx)
+{
+	for (int i = 0; i < len; i++) {
+		unsigned char c = data[i];
+
+		// Real-time messages may appear anywhere, even inside SysEx
+		if (c >= 0xf8) {
+			emit(&c, 1, ctx);
+			continue;
+		}
+
+		if (c & 0x80) {
+			// Any status byte ends a SysEx in progress
+			if (p->in_sysex) {
+				if (p->sysex_len == (int)sizeof(p->sysex))
+					flush_sysex(p, emit, ctx);
+				p->sysex[p->sysex_len++] = 0xf7;
+				flush_sysex(p, emit, ctx);
+				p->in_sysex = false;
+				if (c == 0xf7)
+					continue;
+			} else if (c == 0xf7) {
+				continue;	// Stray end-of-exclusive
+			}
+
+			if (c == 0xf0) {
+				p->in_sysex = true;
+				p->sysex[0] = 0xf0;
+				p->sysex_len = 1;
+				p->running = 0;
+				p->msg_need = 0;
+				p->msg_len = 0;
+				continue;
+			}
+
+			int need = message_length(c);
+			if (c < 0xf0)
+				p->running = c;
+			else
+				p->running = 0;		// System common cancels running status
+			if (need == 1) {
+				emit(&c, 1, ctx);
+				p->msg_need = 0;
+				p->msg_len = 0;
+			} else {
+				p->msg[0] = c;
+				p->msg_len = 1;
+				p->msg_need = need;
+			}
+			continue;
+		}
+
+		// Data byte
+		if (p->in_sysex) {
+			if (p->sysex_len == (int)sizeof(p->sysex))
+				flush_sysex(p, emit, ctx);
+			p->sysex[p->sysex_len++] = c;
+			continue;
+		}
+		if (p->msg_need == 0 || p->msg_len == 0) {
+			if (p->running == 0)
+				continue;	// Data with no status: drop
+			p->msg[0] = p->running;
+			p->msg_len = 1;
+			p->msg_need = message_length(p->running);
+		}
+		p->msg[p->msg_len++] = c;
+		if (p->msg_len == p->msg_need) {
+			emit(p->msg, p->msg_len, ctx);
+			p->msg_len = 0;
+			if (p->running == 0)
+				p->msg_need = 0;
+		}
+	}
+}
+
+
+/*
+ *  CoreMIDI bridge
+ */
+
+struct MIDIBridge {
+	char name[128];
+	MIDIEndpointRef source;			// Mac -> host
+	MIDIEndpointRef destination;	// host -> Mac
+
+	pthread_mutex_t lock;			// Guards host_fd for the CoreMIDI callback
+	int host_fd;					// Bridge side of the socket pair (-1 = detached)
+	bool thread_active;
+	pthread_t thread;
+
+	MIDIStreamParser parser;
+	unsigned long dropped;			// Bytes from host dropped because the Mac wasn't reading
+
+	// Direct access (emulated SCC)
+	pthread_mutex_t direct_lock;
+	MIDIStreamParser direct_parser;
+	enum { RX_QUEUE_SIZE = 16384 };
+	unsigned char rx_queue[RX_QUEUE_SIZE];
+	unsigned rx_head, rx_tail;		// Ring buffer indices (guarded by lock)
+};
+
+MIDIBridge *MIDIPortBridge[2] = {NULL, NULL};
+static void (*receive_notify)(void) = NULL;
+
+void MIDIBridgeSetReceiveNotify(void (*notify)(void))
+{
+	receive_notify = notify;
+}
+
+static MIDIClientRef midi_client = 0;
+static pthread_mutex_t client_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static bool ensure_client(void)
+{
+	pthread_mutex_lock(&client_lock);
+	if (midi_client == 0) {
+		OSStatus err = MIDIClientCreate(CFSTR("Midi Mac"), NULL, NULL, &midi_client);
+		if (err != noErr) {
+			fprintf(stderr, "MIDI: could not create CoreMIDI client (%d)\n", (int)err);
+			midi_client = 0;
+		}
+	}
+	pthread_mutex_unlock(&client_lock);
+	return midi_client != 0;
+}
+
+// Stable unique ID derived from the endpoint name, so host apps remember connections
+static SInt32 unique_id_for(const char *name, int direction)
+{
+	uint32_t h = 2166136261u;	// FNV-1a
+	for (const char *s = name; *s; s++) {
+		h ^= (unsigned char)*s;
+		h *= 16777619u;
+	}
+	h ^= direction;
+	h *= 16777619u;
+	return (SInt32)(h & 0x7fffffff);
+}
+
+// Host -> Mac: called on a CoreMIDI thread
+static void destination_read(const MIDIPacketList *list, void *ref_con, void *)
+{
+	MIDIBridge *b = (MIDIBridge *)ref_con;
+	pthread_mutex_lock(&b->lock);
+	if (b->host_fd < 0) {
+		// No serial driver session: queue bytes for the emulated SCC
+		bool queued = false;
+		const MIDIPacket *pkt = &list->packet[0];
+		for (UInt32 i = 0; i < list->numPackets; i++) {
+			for (UInt16 j = 0; j < pkt->length; j++) {
+				unsigned next = (b->rx_head + 1) % MIDIBridge::RX_QUEUE_SIZE;
+				if (next == b->rx_tail) {
+					b->dropped++;
+					continue;
+				}
+				b->rx_queue[b->rx_head] = pkt->data[j];
+				b->rx_head = next;
+				queued = true;
+			}
+			pkt = MIDIPacketNext(pkt);
+		}
+		pthread_mutex_unlock(&b->lock);
+		if (queued && receive_notify)
+			receive_notify();
+		return;
+	}
+	{
+		const MIDIPacket *pkt = &list->packet[0];
+		for (UInt32 i = 0; i < list->numPackets; i++) {
+			const Byte *data = pkt->data;
+			ssize_t left = pkt->length;
+			while (left > 0) {
+				ssize_t n = write(b->host_fd, data, left);
+				if (n < 0 && errno == EINTR)
+					continue;
+				if (n <= 0) {
+					// Mac side isn't reading fast enough; drop rather than stall CoreMIDI
+					b->dropped += left;
+					break;
+				}
+				data += n;
+				left -= n;
+			}
+			pkt = MIDIPacketNext(pkt);
+		}
+	}
+	pthread_mutex_unlock(&b->lock);
+}
+
+// Mac -> host: collect parsed messages into a packet list
+struct EmitContext {
+	MIDIBridge *bridge;
+	Byte buffer[4096];
+	MIDIPacketList *list;
+	MIDIPacket *pkt;
+};
+
+static void emit_flush(EmitContext *e)
+{
+	if (e->list->numPackets > 0)
+		MIDIReceived(e->bridge->source, e->list);
+	e->pkt = MIDIPacketListInit(e->list);
+}
+
+static void emit_message(const unsigned char *msg, int len, void *ctx)
+{
+	EmitContext *e = (EmitContext *)ctx;
+	MIDIPacket *next = MIDIPacketListAdd(e->list, sizeof(e->buffer), e->pkt, 0, len, msg);
+	if (next == NULL) {
+		emit_flush(e);
+		next = MIDIPacketListAdd(e->list, sizeof(e->buffer), e->pkt, 0, len, msg);
+	}
+	if (next != NULL)
+		e->pkt = next;
+}
+
+static void *output_thread(void *arg)
+{
+	MIDIBridge *b = (MIDIBridge *)arg;
+	EmitContext e;
+	e.bridge = b;
+	e.list = (MIDIPacketList *)e.buffer;
+	e.pkt = MIDIPacketListInit(e.list);
+
+	unsigned char buf[1024];
+	for (;;) {
+		struct pollfd pfd;
+		pfd.fd = b->host_fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		int res = poll(&pfd, 1, -1);
+		if (res < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		ssize_t n = read(b->host_fd, buf, sizeof(buf));
+		if (n < 0) {
+			if (errno == EINTR || errno == EAGAIN)
+				continue;
+			break;
+		}
+		if (n == 0)
+			break;	// Emulator closed its end
+		MIDIStreamParserFeed(&b->parser, buf, (int)n, emit_message, &e);
+		emit_flush(&e);
+	}
+	return NULL;
+}
+
+MIDIBridge *MIDIBridgeCreate(const char *name)
+{
+	if (!ensure_client())
+		return NULL;
+
+	MIDIBridge *b = new MIDIBridge;
+	memset(b, 0, sizeof(*b));
+	strlcpy(b->name, name, sizeof(b->name));
+	b->host_fd = -1;
+	pthread_mutex_init(&b->lock, NULL);
+	pthread_mutex_init(&b->direct_lock, NULL);
+	MIDIStreamParserReset(&b->parser);
+	MIDIStreamParserReset(&b->direct_parser);
+
+	CFStringRef cfname = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
+	OSStatus err = MIDISourceCreate(midi_client, cfname, &b->source);
+	if (err == noErr)
+		err = MIDIDestinationCreate(midi_client, cfname, destination_read, b, &b->destination);
+	CFRelease(cfname);
+	if (err != noErr) {
+		fprintf(stderr, "MIDI: could not create virtual ports \"%s\" (%d)\n", name, (int)err);
+		MIDIBridgeDestroy(b);
+		return NULL;
+	}
+
+	// Ignore failures: another running copy may already use the same IDs
+	MIDIObjectSetIntegerProperty(b->source, kMIDIPropertyUniqueID, unique_id_for(name, 1));
+	MIDIObjectSetIntegerProperty(b->destination, kMIDIPropertyUniqueID, unique_id_for(name, 2));
+	MIDIObjectSetStringProperty(b->source, kMIDIPropertyManufacturer, CFSTR("Midi Mac"));
+	MIDIObjectSetStringProperty(b->destination, kMIDIPropertyManufacturer, CFSTR("Midi Mac"));
+
+	printf("MIDI: created virtual ports \"%s\"\n", name);
+	return b;
+}
+
+void MIDIBridgeDestroy(MIDIBridge *b)
+{
+	if (b == NULL)
+		return;
+	MIDIBridgeDetach(b);
+	if (b->destination)
+		MIDIEndpointDispose(b->destination);
+	if (b->source)
+		MIDIEndpointDispose(b->source);
+	for (int i = 0; i < 2; i++)
+		if (MIDIPortBridge[i] == b)
+			MIDIPortBridge[i] = NULL;
+	pthread_mutex_destroy(&b->direct_lock);
+	pthread_mutex_destroy(&b->lock);
+	delete b;
+}
+
+int MIDIBridgeAttach(MIDIBridge *b)
+{
+	if (b == NULL)
+		return -1;
+	MIDIBridgeDetach(b);
+
+	int sv[2];
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+		return -1;
+	int bufsize = 64 * 1024;
+	for (int i = 0; i < 2; i++) {
+		setsockopt(sv[i], SOL_SOCKET, SO_SNDBUF, &bufsize, sizeof(bufsize));
+		setsockopt(sv[i], SOL_SOCKET, SO_RCVBUF, &bufsize, sizeof(bufsize));
+		fcntl(sv[i], F_SETFD, FD_CLOEXEC);
+		int on = 1;
+		setsockopt(sv[i], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+	}
+	// The bridge side never blocks, so the CoreMIDI callback can't stall
+	fcntl(sv[1], F_SETFL, fcntl(sv[1], F_GETFL, 0) | O_NONBLOCK);
+
+	MIDIStreamParserReset(&b->parser);
+	pthread_mutex_lock(&b->lock);
+	b->host_fd = sv[1];
+	b->dropped = 0;
+	pthread_mutex_unlock(&b->lock);
+
+	b->thread_active = (pthread_create(&b->thread, NULL, output_thread, b) == 0);
+	if (!b->thread_active) {
+		pthread_mutex_lock(&b->lock);
+		b->host_fd = -1;
+		pthread_mutex_unlock(&b->lock);
+		close(sv[0]);
+		close(sv[1]);
+		return -1;
+	}
+	return sv[0];
+}
+
+void MIDIBridgeDetach(MIDIBridge *b)
+{
+	if (b == NULL || b->host_fd < 0)
+		return;
+
+	// Wake the output thread (it also exits on its own when the emulator closes its end)
+	shutdown(b->host_fd, SHUT_RDWR);
+	if (b->thread_active) {
+		pthread_join(b->thread, NULL);
+		b->thread_active = false;
+	}
+
+	pthread_mutex_lock(&b->lock);
+	int fd = b->host_fd;
+	b->host_fd = -1;
+	unsigned long dropped = b->dropped;
+	pthread_mutex_unlock(&b->lock);
+	close(fd);
+
+	if (dropped)
+		printf("MIDI: \"%s\" dropped %lu bytes the Mac did not read in time\n", b->name, dropped);
+}
+
+
+/*
+ *  Direct byte access (emulated SCC)
+ */
+
+void MIDIBridgeSend(MIDIBridge *b, const unsigned char *data, int len)
+{
+	if (b == NULL || len <= 0)
+		return;
+	pthread_mutex_lock(&b->direct_lock);
+	EmitContext e;
+	e.bridge = b;
+	e.list = (MIDIPacketList *)e.buffer;
+	e.pkt = MIDIPacketListInit(e.list);
+	MIDIStreamParserFeed(&b->direct_parser, data, len, emit_message, &e);
+	emit_flush(&e);
+	pthread_mutex_unlock(&b->direct_lock);
+}
+
+bool MIDIBridgeReceive(MIDIBridge *b, unsigned char *byte)
+{
+	if (b == NULL)
+		return false;
+	bool got = false;
+	pthread_mutex_lock(&b->lock);
+	if (b->rx_tail != b->rx_head) {
+		*byte = b->rx_queue[b->rx_tail];
+		b->rx_tail = (b->rx_tail + 1) % MIDIBridge::RX_QUEUE_SIZE;
+		got = true;
+	}
+	pthread_mutex_unlock(&b->lock);
+	return got;
+}
+
+void MIDIBridgeFlushReceive(MIDIBridge *b)
+{
+	if (b == NULL)
+		return;
+	pthread_mutex_lock(&b->lock);
+	b->rx_tail = b->rx_head;
+	pthread_mutex_unlock(&b->lock);
+}

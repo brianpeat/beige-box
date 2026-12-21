@@ -26,6 +26,7 @@
 #include "emul_op.h"
 #include "rom_patches.h"
 #include "timer.h"
+#include "scc.h"
 #include "m68k.h"
 #include "memory.h"
 #include "readcpu.h"
@@ -169,6 +170,8 @@ void TriggerNMI(void)
 
 int intlev(void)
 {
+	if (SCCInterruptPending())
+		return 4;		// The SCC interrupts at level 4 on the Mac II and Quadra
 	return InterruptFlags ? 1 : 0;
 }
 
@@ -264,3 +267,4 @@ void Execute68k(uint32 addr, struct M68kRegisters *r)
 		r->a[i] = m68k_areg(regs, i);
 	quit_program = false;
 }
+

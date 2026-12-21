@@ -124,6 +124,12 @@ extern uintptr MEMBaseDiff;
 #endif
 
 #if REAL_ADDRESSING || DIRECT_ADDRESSING
+// Emulated SCC serial chip registers (see scc.h)
+extern uae_u32 SCCBaseMac;
+extern uae_u32 SCCRead(uae_u32 offset);
+extern void SCCWrite(uae_u32 offset, uae_u32 value);
+#define IS_SCC_ADDR(addr) __builtin_expect((uae_u32)((addr) - SCCBaseMac) < 16 && SCCBaseMac != 0, 0)
+
 static __inline__ uae_u8 *do_get_real_address(uaecptr addr)
 {
 	return (uae_u8 *)MEMBaseDiff + addr;
@@ -144,6 +150,8 @@ static __inline__ uae_u32 get_word(uaecptr addr)
 }
 static __inline__ uae_u32 get_byte(uaecptr addr)
 {
+    if (IS_SCC_ADDR(addr))
+        return SCCRead(addr - SCCBaseMac);
     uae_u8 * const m = (uae_u8 *)do_get_real_address(addr);
     return do_get_mem_byte(m);
 }
@@ -159,6 +167,10 @@ static __inline__ void put_word(uaecptr addr, uae_u32 w)
 }
 static __inline__ void put_byte(uaecptr addr, uae_u32 b)
 {
+    if (IS_SCC_ADDR(addr)) {
+        SCCWrite(addr - SCCBaseMac, b);
+        return;
+    }
     uae_u8 * const m = (uae_u8 *)do_get_real_address(addr);
     do_put_mem_byte(m, b);
 }

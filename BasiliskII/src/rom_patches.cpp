@@ -38,6 +38,7 @@
 #endif
 
 #include "rom_patches.h"
+#include "scc.h"
 
 #define DEBUG 0
 #include "debug.h"
@@ -1042,6 +1043,10 @@ static bool patch_rom_32(void)
 		extern uint8 *ScratchMem;
 		const uint32 ScratchMemBase = Host2MacAddr(ScratchMem);
 		
+		// The SCC gets its own address, where its registers are emulated (see scc.cpp)
+		const bool emulate_scc = PrefsFindBool("sccemul");
+		const uint32 SCCBase = ScratchMemBase - 0x4000;
+
 		D(bug("LMGlob\tOfs/4\tBase\n"));
 		base = ROMBaseMac + UniversalInfo + ReadMacInt32(ROMBaseMac + UniversalInfo); // decoderInfoPtr
 		wp = (uint16 *)(ROMBaseHost + 0x94a);
@@ -1051,9 +1056,13 @@ static bool patch_rom_32(void)
 			D(bug("0x%04x\t%d\t0x%08x\n", lmg, ofs, ReadMacInt32(base + ofs*4)));
 			
 			// Fake address only if this is not the ASC base
-			if (lmg != 0xcc0)
+			if (emulate_scc && (lmg == 0x1d8 || lmg == 0x1dc))	// SCCRd, SCCWr
+				WriteMacInt32(base + ofs*4, SCCBase);
+			else if (lmg != 0xcc0)
 				WriteMacInt32(base + ofs*4, ScratchMemBase);
 		}
+		if (emulate_scc)
+			SCCInit(SCCBase);
 	}
 #else
 #error System specific handling for writable ROM is required here

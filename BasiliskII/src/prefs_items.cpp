@@ -58,6 +58,7 @@ prefs_desc common_prefs_items[] = {
 	{"cpu", TYPE_INT32, false,        "CPU type (0 = 68000, 1 = 68010 etc.)"},
 	{"fpu", TYPE_BOOLEAN, false,      "enable FPU emulation"},
 	{"nocdrom", TYPE_BOOLEAN, false,  "don't install CD-ROM driver"},
+	{"sccemul", TYPE_BOOLEAN, false,  "emulate the SCC serial chip for software that bypasses the serial driver (MIDI)"},
 	{"nosound", TYPE_BOOLEAN, false,  "don't enable sound output"},
 	{"noclipconversion", TYPE_BOOLEAN, false, "don't convert clipboard contents"},
 	{"nogui", TYPE_BOOLEAN, false,    "disable GUI"},
@@ -112,6 +113,7 @@ void AddPrefsDefaults(void)
 	PrefsAddInt32("displaycolordepth", 0);
 	PrefsAddBool("fpu", false);
 	PrefsAddBool("nocdrom", false);
+	PrefsAddBool("sccemul", true);
 	PrefsAddBool("nosound", false);
 	PrefsAddBool("noclipconversion", false);
 	PrefsAddBool("nogui", false);

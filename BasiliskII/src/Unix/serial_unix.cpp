@@ -52,6 +52,10 @@ extern "C" {
 #include "sshpty.h"
 }
 
+#ifdef HAVE_FRAMEWORK_COREMIDI
+#include "midi_coremidi.h"
+#endif
+
 
 #define DEBUG 0
 #include "debug.h"
@@ -87,7 +91,7 @@ static int cfmakeraw(struct termios *termios_p)
 // Driver private variables
 class XSERDPort : public SERDPort {
 public:
-	XSERDPort(const char *dev)
+	XSERDPort(const char *dev, int port_index, const char *port_label)
 	{
 		device_name = dev;
 		protocol = serial;
@@ -95,6 +99,23 @@ public:
 		wake_pipe[0] = wake_pipe[1] = -1;
 		pid = 0;
 		input_thread_active = output_thread_active = false;
+		midi_bridge = NULL;
+
+		// "midi" or "midi:<name>" bridges the port to CoreMIDI virtual ports
+		if (dev && (!strcmp(dev, "midi") || !strncmp(dev, "midi:", 5))) {
+			protocol = midi;
+#ifdef HAVE_FRAMEWORK_COREMIDI
+			char name[128];
+			if (dev[4] == ':' && dev[5])
+				snprintf(name, sizeof(name), "%s", dev + 5);
+			else
+				snprintf(name, sizeof(name), "Midi Mac %s", port_label);
+			midi_bridge = MIDIBridgeCreate(name);
+			MIDIPortBridge[port_index] = midi_bridge;
+#else
+			printf("WARNING: MIDI serial ports are not supported in this build\n");
+#endif
+		}
 
 		Set_pthread_attr(&thread_attr, 2);
 	}
@@ -102,6 +123,9 @@ public:
 	virtual ~XSERDPort()
 	{
 		close();
+#ifdef HAVE_FRAMEWORK_COREMIDI
+		MIDIBridgeDestroy(midi_bridge);
+#endif
 	}
 
 	virtual int16 open(uint16 config);
@@ -146,6 +170,12 @@ private:
 	uint32 output_pb;					// Command parameter for output thread
 
 	struct termios mode;				// Terminal configuration
+
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	MIDIBridge *midi_bridge;			// CoreMIDI virtual ports (protocol == midi)
+#else
+	void *midi_bridge;
+#endif
 };
 
 
@@ -156,8 +186,8 @@ private:
 void SerialInit(void)
 {
 	// Read serial preferences and create structs for both ports
-	the_serd_port[0] = new XSERDPort(PrefsFindString("seriala"));
-	the_serd_port[1] = new XSERDPort(PrefsFindString("serialb"));
+	the_serd_port[0] = new XSERDPort(PrefsFindString("seriala"), 0, "Modem Port");
+	the_serd_port[1] = new XSERDPort(PrefsFindString("serialb"), 1, "Printer Port");
 }
 
 
@@ -192,9 +222,15 @@ int16 XSERDPort::open(uint16 config)
 		if (!open_pty())
 			goto open_error;
 	}
-	else if (!strcmp(device_name, "midi")) {
-		// MIDI:  not yet implemented
+	else if (protocol == midi) {
+#ifdef HAVE_FRAMEWORK_COREMIDI
+		// Talk to CoreMIDI virtual ports through a socket
+		fd = MIDIBridgeAttach(midi_bridge);
+		if (fd < 0)
+			goto open_error;
+#else
 		return openErr;
+#endif
 	}
 	else {
 		// Device special file
@@ -286,6 +322,10 @@ open_error:
 		::close(fd);
 		fd = -1;
 	}
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	if (protocol == midi)
+		MIDIBridgeDetach(midi_bridge);
+#endif
 	return openErr;
 }
 
@@ -582,6 +622,10 @@ int16 XSERDPort::close()
 	if (fd >= 0)
 		::close(fd);
 	fd = -1;
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	if (protocol == midi)
+		MIDIBridgeDetach(midi_bridge);
+#endif
 
 	// Wait for the subprocess to exit
 	if (pid)

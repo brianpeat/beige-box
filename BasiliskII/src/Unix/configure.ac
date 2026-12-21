@@ -757,6 +757,7 @@ AC_CHECK_FRAMEWORK(Carbon, [#include <Carbon/Carbon.h>])
 AC_CHECK_FRAMEWORK(IOKit, [#include <IOKit/IOKitLib.h>])
 AC_CHECK_FRAMEWORK(CoreFoundation, [#include <CoreFoundation/CoreFoundation.h>])
 AC_CHECK_FRAMEWORK(Metal, [])
+AC_CHECK_FRAMEWORK(CoreMIDI, [#include <CoreMIDI/CoreMIDI.h>])
 
 dnl Select system-dependant source files.
 SERIALSRC=serial_unix.cpp
@@ -830,6 +831,10 @@ darwin*)
   fi
   if [[ "x$ac_cv_framework_Carbon" = "xyes" ]]; then
     EXTFSSRC=../MacOSX/extfs_macosx.cpp
+  fi
+  if [[ "x$ac_cv_framework_CoreMIDI" = "xyes" ]]; then
+    EXTRASYSSRCS="$EXTRASYSSRCS ../MacOSX/midi_coremidi.cpp"
+    CPPFLAGS="$CPPFLAGS -I../MacOSX"
   fi
   ;;
 cygwin*)

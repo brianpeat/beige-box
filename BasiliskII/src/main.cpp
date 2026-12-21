@@ -31,6 +31,7 @@
 #include "audio.h"
 #include "video.h"
 #include "serial.h"
+#include "scc.h"
 #include "ether.h"
 #include "clip.h"
 #include "adb.h"
@@ -234,7 +235,8 @@ void ExitAll(void)
 	// Exit Time Manager
 	TimerExit();
 
-	// Exit serial ports
+	// Exit SCC emulation and serial ports
+	SCCExit();
 	SerialExit();
 
 	// Exit network
