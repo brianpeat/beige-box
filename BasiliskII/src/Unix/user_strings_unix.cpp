@@ -27,8 +27,8 @@ user_string_def platform_strings[] = {
 	// Common strings that have a platform-specific variant
 	{STR_VOLUME_IS_MOUNTED_WARN, "The volume '%s' is mounted under Unix. Basilisk II will try to unmount it."},
 	{STR_EXTFS_CTRL, "Unix Root"},
-	{STR_EXTFS_NAME, "Unix Directory Tree"},
-	{STR_EXTFS_VOLUME_NAME, "Unix"},
+	{STR_EXTFS_NAME, "Shared Folder"},
+	{STR_EXTFS_VOLUME_NAME, "Shared"},
 
 	// Purely platform-specific strings
 	{STR_NO_XSERVER_ERR, "Cannot connect to X server '%s'."},
