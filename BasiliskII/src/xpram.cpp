@@ -26,6 +26,8 @@
 #include <string.h>
 
 #include "sysdeps.h"
+
+#include <time.h>
 #include "xpram.h"
 
 
@@ -44,6 +46,22 @@ void XPRAMInit(const char *vmdir)
 
 	// Load XPRAM from settings file
 	LoadXPRAM(vmdir);
+
+#if defined(__APPLE__)
+	// Midi Mac: give the old Mac this Mac's time zone (the Map and Date & Time
+	// control panels' location). The clock itself already follows local time.
+	// XPRAM 0xec: daylight saving flag (bit 7), then the offset from GMT in
+	// seconds as a signed 24-bit number. Latitude and longitude are kept.
+	time_t now = time(NULL);
+	struct tm local;
+	if (localtime_r(&now, &local)) {
+		int32 delta = (int32)local.tm_gmtoff;
+		XPRAM[0xec] = local.tm_isdst > 0 ? 0x80 : 0x00;
+		XPRAM[0xed] = (delta >> 16) & 0xff;
+		XPRAM[0xee] = (delta >> 8) & 0xff;
+		XPRAM[0xef] = delta & 0xff;
+	}
+#endif
 }
 
 

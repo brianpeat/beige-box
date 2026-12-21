@@ -75,5 +75,9 @@ and the disk browser (3).
 - Web proxy for old browsers, tested with iCab 2.9.9 on System 7.6.1.
 - Launcher with several machines, each with its own settings and PRAM, and
   optional auto-start.
+- Copy and paste (Basilisk's own), smoother wheel and trackpad scrolling with a
+  setting, time zone from the host, window position remembered per machine.
+- Resizing the window resizes the old Mac's screen (snaps to the largest
+  standard size that fits).
 - Disk browser for HFS images: drag in and out with resource forks, new
   folders, rename, delete, new blank disks, read-only copies of disks in use.

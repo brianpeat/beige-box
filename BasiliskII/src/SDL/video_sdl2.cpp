@@ -86,6 +86,11 @@
 using std::vector;
 static vector<VIDEO_MODE> VideoModes;
 
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+#define MIDIMAC_RESIZE 1
+static volatile Uint32 resize_changed_at = 0;	// When the user last changed the window size (0 = done)
+#endif
+
 // Display types
 #ifdef SHEEPSHAVER
 enum {
@@ -747,16 +752,27 @@ static SDL_Surface *init_sdl_video(int width, int height, int depth, Uint32 flag
 		window_height = desktop_mode.h;
 	}
 	
+#ifdef MIDIMAC_RESIZE
+	// Midi Mac: the window can be resized; the old Mac's screen follows
+	if (!(window_flags & SDL_WINDOW_FULLSCREEN_DESKTOP))
+		window_flags |= SDL_WINDOW_RESIZABLE;
+#endif
+
 	if (sdl_window) {
 		int old_window_width, old_window_height, old_window_flags;
 		SDL_GetWindowSize(sdl_window, &old_window_width, &old_window_height);
 		old_window_flags = SDL_GetWindowFlags(sdl_window);
 		float m = get_mag_rate();
-		if (old_window_width != m * window_width ||
-			old_window_height != m * window_height ||
-			(old_window_flags & window_flags_to_monitor) != (window_flags & window_flags_to_monitor))
-		{
+		if ((old_window_flags & window_flags_to_monitor) != (window_flags & window_flags_to_monitor)) {
 			delete_sdl_video_window();
+		} else if (old_window_width != m * window_width || old_window_height != m * window_height) {
+#ifdef MIDIMAC_RESIZE
+			// Same kind of window, new size: resize it where it is
+			SDL_SetWindowResizable(sdl_window, (window_flags & SDL_WINDOW_RESIZABLE) ? SDL_TRUE : SDL_FALSE);
+			SDL_SetWindowSize(sdl_window, m * window_width, m * window_height);
+#else
+			delete_sdl_video_window();
+#endif
 		}
 	}
 	
@@ -1834,10 +1850,61 @@ void VideoVBL(void)
 		VSLDoInterruptService(private_data->vslServiceID);
 }
 #else
+#ifdef MIDIMAC_RESIZE
+// Midi Mac: when the user has finished resizing the window, pick the largest
+// screen size that fits and ask the old Mac to switch to it
+static void check_window_resize(void)
+{
+	if (resize_changed_at == 0 || drv == NULL || sdl_window == NULL)
+		return;
+	if (SDL_GetTicks() - resize_changed_at < 300)
+		return;
+	if (SDL_GetGlobalMouseState(NULL, NULL) & SDL_BUTTON_LMASK)
+		return;		// Still dragging
+	resize_changed_at = 0;
+	if (display_type != DISPLAY_WINDOW || is_fullscreen(sdl_window))
+		return;
+
+	int w, h;
+	SDL_GetWindowSize(sdl_window, &w, &h);
+	float m = get_mag_rate();
+	const VIDEO_MODE &cur = drv->mode;
+	static int snapped_w = 0, snapped_h = 0;	// Size we last snapped the window to
+	if (snapped_w == (int)(m * cur.x) && snapped_h == (int)(m * cur.y))
+		snapped_w = snapped_h = 0;		// The old Mac has switched to it
+	if ((w == (int)(m * cur.x) && h == (int)(m * cur.y)) || (w == snapped_w && h == snapped_h))
+		return;
+	const VIDEO_MODE *best = NULL, *smallest = NULL;
+	for (std::vector<VIDEO_MODE>::const_iterator i = VideoModes.begin(); i != VideoModes.end(); ++i) {
+		if (i->depth != cur.depth)
+			continue;
+		if (smallest == NULL || i->x * i->y < smallest->x * smallest->y)
+			smallest = &*i;
+		if (m * i->x <= w && m * i->y <= h && (best == NULL || i->x * i->y > best->x * best->y))
+			best = &*i;
+	}
+	if (best == NULL)
+		best = smallest;
+	if (best == NULL)
+		return;
+	// Snap the window to that size; the old Mac fills it once it has switched
+	SDL_SetWindowSize(sdl_window, m * best->x, m * best->y);
+	snapped_w = m * best->x;
+	snapped_h = m * best->y;
+	if (best->resolution_id != cur.resolution_id)
+		VideoRequestResolution(best->resolution_id);
+}
+#endif
+
 void VideoInterrupt(void)
 {
 	// We must fill in the events queue in the same thread that did call SDL_SetVideoMode()
 	SDL_PumpEvents();
+
+#ifdef MIDIMAC_RESIZE
+	check_window_resize();
+	VideoResizeTick();
+#endif
 
 	// Emergency quit requested? Then quit
 	if (emerg_quit)
@@ -2347,7 +2414,17 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
 
 		case SDL_WINDOWEVENT: {
 			switch (event->window.event) {
+#ifdef MIDIMAC_RESIZE
+				case SDL_WINDOWEVENT_SIZE_CHANGED:
+					if (display_type == DISPLAY_WINDOW && !is_fullscreen(sdl_window))
+						resize_changed_at = SDL_GetTicks();
+					break;
+#endif
 				case SDL_WINDOWEVENT_RESIZED: {
+#ifdef MIDIMAC_RESIZE
+					if (display_type == DISPLAY_WINDOW && !is_fullscreen(sdl_window))
+						resize_changed_at = SDL_GetTicks();
+#endif
 					if (!redraw_thread_active) break;
 					// Handle changes of fullscreen.  This is done here, in
 					// on_sdl_event_generated() and not the main SDL_Event-processing
@@ -2423,21 +2500,34 @@ static void handle_events(void)
 				}
 				break;
 
-			case SDL_MOUSEWHEEL:
-				if (!event.wheel.y) break;
-				if (!mouse_wheel_mode) {
-					int key = (event.wheel.y < 0) ^ mouse_wheel_reverse ? 0x79 : 0x74;	// Page up/down
-					ADBKeyDown(key);
-					ADBKeyUp(key);
-				}
-				else {
-					int key = (event.wheel.y < 0) ^ mouse_wheel_reverse ? 0x3d : 0x3e;	// Cursor up/down
-					for (int i = 0; i < mouse_wheel_lines; i++) {
+			case SDL_MOUSEWHEEL: {
+				// Midi Mac: trackpads and smooth mice send many small steps, so add
+				// them up and send a key press for each whole step, instead of one
+				// for every event. Mode 2 turns the wheel off.
+				static float wheel_sum = 0;
+				if (mouse_wheel_mode == 2) break;
+				float dy = event.wheel.preciseY;
+				if (dy == 0) dy = event.wheel.y;
+				if (dy == 0) break;
+				if ((dy < 0) != (wheel_sum < 0)) wheel_sum = 0;	// Changed direction
+				wheel_sum += dy;
+				while (wheel_sum >= 1 || wheel_sum <= -1) {
+					bool down = wheel_sum < 0;
+					wheel_sum += down ? 1 : -1;
+					if (!mouse_wheel_mode) {
+						int key = down ^ mouse_wheel_reverse ? 0x79 : 0x74;	// Page up/down
 						ADBKeyDown(key);
 						ADBKeyUp(key);
+					} else {
+						int key = down ^ mouse_wheel_reverse ? 0x3d : 0x3e;	// Cursor up/down
+						for (int i = 0; i < mouse_wheel_lines; i++) {
+							ADBKeyDown(key);
+							ADBKeyUp(key);
+						}
 					}
 				}
-			break;
+				break;
+			}
 
 			// Keyboard
 			case SDL_KEYDOWN: {

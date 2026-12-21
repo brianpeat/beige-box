@@ -15,6 +15,7 @@
  *    copies it into the shared folder (hold Option to copy an image too).
  *    Modern .dmg images are converted to a plain image first.
  *  - Changes in the shared folder are passed to the emulated Finder.
+ *  - The window's position is remembered for each machine (prefs file).
  */
 
 #import <Cocoa/Cocoa.h>
@@ -23,6 +24,7 @@
 #include <mach-o/dyld.h>
 #include <sys/stat.h>
 #include <initializer_list>
+#include <string>
 
 #include "sysdeps.h"
 #include "disk.h"
@@ -446,6 +448,58 @@ static NSButton *titlebar_button(NSString *symbol, NSString *tip, SEL action)
 	return b;
 }
 
+/*
+ *  Window position: the top left corner is saved for each prefs file, so each
+ *  machine opens where it was. The emulator makes a new window when the screen
+ *  size changes, so this also keeps the window in place then.
+ */
+
+static id move_observer = nil;
+
+extern std::string UserPrefsPath;	// from prefs_unix.cpp (set before the window is made)
+
+static NSString *position_key(void)
+{
+	NSString *path = UserPrefsPath.empty() ? @"default" : [NSString stringWithUTF8String:UserPrefsPath.c_str()];
+	return [@"WindowTopLeft " stringByAppendingString:path];
+}
+
+static void restore_position(NSWindow *w)
+{
+	if (w.styleMask & NSWindowStyleMaskFullScreen)
+		return;
+	NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:position_key()];
+	if (saved) {
+		NSPoint top_left = NSPointFromString(saved);
+		NSRect frame = w.frame;
+		frame.origin = NSMakePoint(top_left.x, top_left.y - frame.size.height);
+		// Only if the title bar ends up on a screen
+		NSRect title_bar = NSMakeRect(frame.origin.x + 40, NSMaxY(frame) - 24, MAX(frame.size.width - 80, 20), 20);
+		for (NSScreen *screen in [NSScreen screens]) {
+			if (NSIntersectsRect(screen.visibleFrame, title_bar)) {
+				[w setFrameTopLeftPoint:top_left];
+				return;
+			}
+		}
+	}
+	[w center];
+}
+
+static void watch_position(NSWindow *w)
+{
+	if (move_observer)
+		[[NSNotificationCenter defaultCenter] removeObserver:move_observer];
+		[move_observer release];
+	move_observer = [[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidMoveNotification
+		object:w queue:nil usingBlock:^(NSNotification *note) {
+			NSWindow *win = (NSWindow *)note.object;
+			if (win == nil || (win.styleMask & NSWindowStyleMaskFullScreen) || !win.visible)
+				return;
+			NSPoint top_left = NSMakePoint(NSMinX(win.frame), NSMaxY(win.frame));
+			[[NSUserDefaults standardUserDefaults] setObject:NSStringFromPoint(top_left) forKey:position_key()];
+		}] retain];
+}
+
 void MidiMacWindowCreated(void *nswindow)
 {
 	@autoreleasepool {
@@ -454,6 +508,10 @@ void MidiMacWindowCreated(void *nswindow)
 			return;
 		if (actions == nil)
 			actions = [[MidiMacActions alloc] init];
+		if (w != emulator_window) {
+			restore_position(w);
+			watch_position(w);
+		}
 		emulator_window = w;
 		for (NSTitlebarAccessoryViewController *c in w.titlebarAccessoryViewControllers)
 			if ([c.identifier isEqualToString:@"midimac"])

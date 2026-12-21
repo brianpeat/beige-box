@@ -32,6 +32,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let sizePopup = NSPopUpButton()
     let modePopup = NSPopUpButton()
     let depthPopup = NSPopUpButton()
+    let wheelPopup = NSPopUpButton()
     let modemPopup = NSPopUpButton()
     let modemName = NSTextField()
     let printerPopup = NSPopUpButton()
@@ -129,6 +130,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         sizePopup.addItems(withTitles: screenSizes.map { $0.replacingOccurrences(of: "x", with: " × ") })
         modePopup.addItems(withTitles: ["Window", "Full Screen"])
         depthPopup.addItems(withTitles: depths.map { $0.0 })
+        wheelPopup.addItems(withTitles: ["Arrow keys (3 lines)", "Page Up and Page Down", "Off"])
 
         for (p, n, def) in [(modemPopup, modemName, "Midi Mac Modem Port"),
                             (printerPopup, printerName, "Midi Mac Printer Port")] {
@@ -154,6 +156,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             [NSGridCell.emptyContentView, ramWarning],
             [label("Screen:"), row([sizePopup, modePopup])],
             [label("Colors:"), depthPopup],
+            [label("Scroll wheel:"), wheelPopup],
+            [NSGridCell.emptyContentView, note("Old programs don't know about scroll wheels, so scrolling presses these keys.")],
             [label("Modem port:"), row([modemPopup, modemName])],
             [label("Printer port:"), row([printerPopup, printerName])],
             [NSGridCell.emptyContentView, note("MIDI ports appear in your Mac's MIDI apps under these names.")],
@@ -220,6 +224,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         let depth = Int(prefs.value("displaycolordepth") ?? "") ?? 8
         depthPopup.selectItem(at: depths.firstIndex { $0.1 == depth || ($0.1 == 16 && depth == 15) || ($0.1 == 32 && depth == 24) } ?? 3)
 
+        switch prefs.value("mousewheelmode") {
+        case "0": wheelPopup.selectItem(at: 1)
+        case "2": wheelPopup.selectItem(at: 2)
+        default: wheelPopup.selectItem(at: 0)
+        }
         loadPort(prefs.value("seriala"), modemPopup, modemName)
         loadPort(prefs.value("serialb"), printerPopup, printerName)
         networkCheck.state = (prefs.value("ether") ?? "") == "slirp" ? .on : .off
@@ -290,6 +299,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             ("ramsize", ["\(ramSizes[ramPopup.indexOfSelectedItem] << 20)"]),
             ("screen", ["\(modePopup.indexOfSelectedItem == 1 ? "dga" : "win")/\(size)"]),
             ("displaycolordepth", ["\(depths[depthPopup.indexOfSelectedItem].1)"]),
+            ("mousewheelmode", [["1", "0", "2"][max(wheelPopup.indexOfSelectedItem, 0)]]),
             ("seriala", portValue(modemPopup, modemName)),
             ("serialb", portValue(printerPopup, printerName)),
             ("ether", networkCheck.state == .on ? ["slirp"] : []),

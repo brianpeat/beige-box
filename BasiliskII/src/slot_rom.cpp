@@ -45,6 +45,9 @@ static uint32 p;
 // Length of slot ROM
 static int slot_rom_size = 0;
 
+// Midi Mac: Mac addresses of the screen resizing routines
+uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0;
+
 
 /*
  *  Construct slot declaration ROM and copy it into the Mac ROM (must be called after VideoInit())
@@ -317,6 +320,52 @@ bool InstallSlotROM(void)
 	Word(0x70e8);						// Close()
 	Word(0x4e75);
 
+	// Midi Mac: screen resizing from the host (see VideoGNEFilter() in video.cpp)
+	uint32 resizeFilter = p;			// GetNextEvent filter (jGNEFilter)
+	Word(0x598f);						// subq.l #4,sp         room for the next filter's address
+	Word(M68K_EMUL_OP_MIDIMAC_GNE);		//                      host fills it in (or 0)
+	Word(0x4a97);						// tst.l (sp)
+	Word(0x6702);						// beq.s +2
+	Word(0x4e75);						// rts                  on to the next filter
+	Word(0x588f);						// addq.l #4,sp
+	Word(0x4e75);						// rts
+	uint32 resizeProc = p;				// a0 = GDHandle, d1 = mode, d2 = depth mode; returns d0 = OSErr
+	// Like the Monitors control panel: DMBeginConfigureDisplays, DMSetDisplayMode,
+	// DMEndConfigureDisplays (which rebuilds the desktop and redraws the menu bar
+	// and windows)
+	Word(0x2f02);						// move.l d2,-(sp)      depth mode, passed by address   (sp+4)
+	Word(0x42a7);						// clr.l -(sp)          displayState handle             (sp)
+	Word(0x2448);						// movea.l a0,a2        keep GDHandle
+	Word(0x2601);						// move.l d1,d3         keep mode
+	Word(0x558f);						// subq.l #2,sp         OSErr result
+	Word(0x486f); Word(0x0002);			// pea 2(sp)            &displayState
+	Word(0x303c); Word(0x0206);			// move.w #$0206,d0     DMBeginConfigureDisplays
+	Word(0xabeb);						// _DisplayDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x6634);						// bne.s done (+52)
+	Word(0x558f);						// subq.l #2,sp         OSErr result
+	Word(0x2f0a);						// move.l a2,-(sp)      theDevice
+	Word(0x2f03);						// move.l d3,-(sp)      mode
+	Word(0x486f); Word(0x000e);			// pea 14(sp)           &depthMode
+	Word(0x42a7);						// clr.l -(sp)          reserved
+	Word(0x2f2f); Word(0x0012);			// move.l 18(sp),-(sp)  displayState
+	Word(0x303c); Word(0x0a11);			// move.w #$0a11,d0     DMSetDisplayMode
+	Word(0xabeb);						// _DisplayDispatch
+	Word(0x3f1f);						// move.w (sp)+,-(sp)   (keep result on the stack)
+	Word(0x558f);						// subq.l #2,sp         OSErr result
+	Word(0x2f2f); Word(0x0004);			// move.l 4(sp),-(sp)   displayState
+	Word(0x303c); Word(0x0207);			// move.w #$0207,d0     DMEndConfigureDisplays
+	Word(0xabeb);						// _DisplayDispatch
+	Word(0x548f);						// addq.l #2,sp         drop its result
+	// Redraw the menu bar and every window's frame and the desktop
+	Word(0xa937);						// _DrawMenuBar
+	Word(0x2f38); Word(0x09d6);			// move.l WindowList,-(sp)
+	Word(0x2f38); Word(0x09ee);			// move.l GrayRgn,-(sp)
+	Word(0xa90d);						// _PaintBehind
+	Word(0x301f);						// move.w (sp)+,d0      DMSetDisplayMode's result
+	Word(0x508f);						// done: addq.l #8,sp   drop displayState and depth
+	Word(0x4e75);						// rts
+
 	vidDrvrDir = p;						// Driver directory
 	Offs(0x02, videoDrvr);				// sMacOS68020
 	EndOfList();
@@ -448,6 +497,8 @@ bool InstallSlotROM(void)
 	// Copy slot ROM to Mac ROM
 	slot_rom_size = p;
 	memcpy(ROMBaseHost + ROMSize - slot_rom_size, srom, slot_rom_size);
+	SlotROMResizeFilter = ROMBaseMac + ROMSize - slot_rom_size + resizeFilter;
+	SlotROMResizeProc = ROMBaseMac + ROMSize - slot_rom_size + resizeProc;
 
 	// Calculate checksum
 	ChecksumSlotROM();

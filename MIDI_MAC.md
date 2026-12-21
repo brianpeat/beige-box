@@ -29,6 +29,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, modern .dmg) |
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
+| Resizing the window resizes the old Mac's screen | Works (tested wider and narrower in the Finder) |
 | Web proxy for old browsers | Works with iCab 2.9.9 (68k) on System 7.6.1 |
 | Launcher with several machines | Works |
 | Disk browser (HFS images on the host) | Works; read-only copy while a running Mac uses the disk |
@@ -204,11 +205,32 @@ be set to Ethernet, Using DHCP Server. Turn the proxy off in Settings with **Web
 proxy for old browsers**. Its HTML rules and character table follow
 [Macproxy Classic](https://github.com/rdmark/macproxy_classic) (BSD license).
 
+### Copy and paste, scrolling, clock, window
+
+- **Copy and paste** works both ways: copy text (with its fonts and styles) or a
+  picture on one Mac and paste it on the other.
+- **Scrolling:** old programs don't know about scroll wheels, so the wheel or
+  trackpad presses keys. Choose arrow keys (3 lines per step), Page Up and Page
+  Down, or off, under **Scroll wheel** in the machine's settings. Trackpad swipes
+  are added up, so a small swipe scrolls a little.
+- **Clock:** the old Mac's clock follows this Mac's, and at startup it gets this
+  Mac's time zone and daylight saving (the Map and Date & Time control panels).
+- **Window position** is remembered for each machine, and the window stays put
+  when you change the screen size.
+
 ### Screen sizes
 
 The Monitors control panel (Options…) lists every standard size up to your
 display's size, so you can switch without restarting. The size in Settings is the
 one used at startup.
+
+You can also drag the window's edge or corner. When you let go, the window
+snaps to the largest standard size that fits, and the old Mac switches to that
+size, the same way it would from Monitors. The Finder and open windows adjust.
+The switch happens the next time a program on the old Mac checks for events,
+which is almost always right away. Sizes: 512×384, 640×480, 800×600, 832×624,
+1024×768, 1152×870, 1280×960, 1280×1024, 1440×900, 1600×1200, 1680×1050,
+1920×1080 and 1920×1200, up to your display's size.
 
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.

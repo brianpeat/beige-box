@@ -28,6 +28,7 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 
 #include "sysdeps.h"
 #include "cpu_emulation.h"
@@ -966,4 +967,82 @@ int16 VideoDriverStatus(uint32 pb, uint32 dce)
 		return m->driver_status(code, param);
 	else
 		return nsDrvErr;
+}
+
+
+/*
+ *  Midi Mac: resizing the old Mac's screen from the host
+ *
+ *  When the window is resized, the host asks for another resolution with
+ *  VideoRequestResolution(). The switch itself has to happen in the old Mac,
+ *  at a time when an application could do it, so that QuickDraw, the Finder
+ *  and the open windows all hear about it. We use a GetNextEvent filter
+ *  (jGNEFilter, a small routine in the slot ROM that chains to any other
+ *  filters): the next time an application asks for an event, the filter calls
+ *  the Display Manager's DMSetDisplayMode(), just as the Monitors control
+ *  panel does, which then calls this driver's cscSwitchMode.
+ */
+
+static const uint32 jGNEFilter = 0x29a;
+static const uint32 MainDevice = 0x8a4;
+static volatile uint32 resize_pending_id = 0;	// Resolution waiting to be switched to (0 = none)
+static uint32 resize_next_filter = 0;			// The filter that was there before ours
+static bool resize_installed = false;
+static int resize_quiet_ticks = 0;				// VideoResizeTick() calls since our filter last ran
+static int resize_calls = 0;					// Filter calls since the last tick
+static bool resize_busy = false;
+
+void VideoRequestResolution(uint32 resolution_id)
+{
+	resize_pending_id = resolution_id;
+}
+
+// Called 60 times a second: put our filter in place when there's a change to make
+void VideoResizeTick(void)
+{
+	resize_calls = 0;
+	if (resize_pending_id == 0 || SlotROMResizeFilter == 0)
+		return;
+	if (resize_installed && ++resize_quiet_ticks < 120)
+		return;
+	// Not installed yet, or not called for two seconds (the system replaced it):
+	// put it first in the chain, unless it's already there
+	resize_quiet_ticks = 0;
+	uint32 current = ReadMacInt32(jGNEFilter);
+	if (current == SlotROMResizeFilter)
+		return;
+	resize_next_filter = current;
+	WriteMacInt32(jGNEFilter, SlotROMResizeFilter);
+	resize_installed = true;
+}
+
+void VideoGNEFilter(M68kRegisters *r)
+{
+	resize_quiet_ticks = 0;
+
+	// Safety: if the filter chain ever loops back to us, stop passing calls on
+	if (++resize_calls > 10000)
+		resize_next_filter = 0;
+	WriteMacInt32(r->a[7], resize_next_filter);
+
+	uint32 id = resize_pending_id;
+	if (id == 0 || resize_busy || VideoMonitors.empty())
+		return;
+	resize_pending_id = 0;
+	monitor_desc *m = VideoMonitors[0];
+	if (id == m->get_current_mode().resolution_id)
+		return;
+	uint32 gdh = ReadMacInt32(MainDevice);
+	if (gdh == 0)
+		return;
+
+	resize_busy = true;
+	M68kRegisters q = *r;	// Keep the running program's registers (A5 above all: QuickDraw needs it)
+	q.a[0] = gdh;
+	q.d[1] = id;
+	q.d[2] = m->get_apple_mode();
+	Execute68k(SlotROMResizeProc, &q);
+	resize_busy = false;
+	if ((int16)q.d[0] != 0)
+		printf("Midi Mac: could not change the screen size (Display Manager error %d)\n", (int16)q.d[0]);
 }
