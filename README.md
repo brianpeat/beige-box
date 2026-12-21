@@ -1,3 +1,11 @@
+# Midi Mac
+
+This is **Midi Mac**, a Basilisk II fork that turns the emulated Mac's modem and printer ports into CoreMIDI ports, so classic Mac MIDI software can talk to modern MIDI apps and hardware. See **[MIDI_MAC.md](MIDI_MAC.md)** for what works and how to use it.
+
+The original macemu README follows.
+
+---
+
 #### BasiliskII
 ```
 macOS     x86_64 JIT / arm64 non-JIT
