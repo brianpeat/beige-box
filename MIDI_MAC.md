@@ -29,6 +29,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, modern .dmg) |
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
+| Web proxy for old browsers | Works with iCab 2.9.9 (68k) on System 7.6.1 |
 | Apps that use the Serial Driver instead of the chip | Bridged too (not widely tested) |
 | OMS, MIDI Manager, FreeMIDI | Not tested yet |
 | Mac OS 8.x | Not tested yet |
@@ -130,6 +131,33 @@ it to the Shared disk, keeping its resource fork, type and creator. Hold Option
 while dropping to copy a disk image instead of mounting it. Files added to the
 shared folder on the host show up in open windows on the old Mac within a few
 seconds.
+
+### Web proxy for old browsers
+
+Old browsers can't open today's secure sites, and choke on modern pages. Midi Mac
+runs a small proxy (`MidiMac/Proxy/main.swift`) while the emulator runs: it
+fetches pages securely with your Mac's networking, strips scripts, style sheets
+and modern markup, converts text to Latin-1 and images to plain JPEGs, and turns
+`https://` links into `http://` so they come back through the proxy. Downloads
+pass through unchanged.
+
+In the old Mac's browser, set the HTTP proxy to **10.0.2.2**, port **8765**, or
+use the automatic proxy configuration script **http://10.0.2.2:8765/proxy.pac**.
+Then open **http://midimac/** for a start page with search and classic Mac sites.
+
+For iCab 2.9.9: Edit › Preferences › Network › Identity / Proxies, choose
+**Automatic proxy configuration** and enter the script address above. The first
+time it loads a page, iCab asks to go online: click OK.
+Type addresses with `http://`, even for secure sites. Pages that need JavaScript
+to show anything won't work.
+
+The browser must be a 68k one. iCab 2.9.9 for 68k is still offered by its
+developer at [icab.de](https://www.icab.de/dl.php) ("iCab Pre2.99b English
+68k.sit"); Netscape Communicator 4.08 for 68k should also work. Cyberdog,
+on the 7.6.1 CD, needs a PowerPC Mac. The old Mac's TCP/IP control panel should
+be set to Ethernet, Using DHCP Server. Turn the proxy off in Settings with **Web
+proxy for old browsers**. Its HTML rules and character table follow
+[Macproxy Classic](https://github.com/rdmark/macproxy_classic) (BSD license).
 
 ### Screen sizes
 

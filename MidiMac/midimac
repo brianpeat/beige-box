@@ -27,4 +27,10 @@ if [ ! -f "$ROM" ]; then
   exec /usr/bin/open -n "$SETTINGS" --args "$PREFS" --start "$APP"
 fi
 
+# Web proxy for old browsers (10.0.2.2:8765 inside the emulated Mac). It quits
+# when Midi Mac does: after exec, Midi Mac is its parent.
+if [ "$(sed -n 's/^webproxy //p' "$PREFS" | head -1)" != "false" ] && grep -q '^ether slirp' "$PREFS"; then
+  "$DIR/midimac-proxy" --port 8765 --watch-parent &
+fi
+
 exec "$DIR/BasiliskII" --config "$PREFS" "$@"

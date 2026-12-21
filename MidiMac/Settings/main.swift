@@ -78,6 +78,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let printerPopup = NSPopUpButton()
     let printerName = NSTextField()
     let networkCheck = NSButton(checkboxWithTitle: "Internet access for the emulated Mac", target: nil, action: nil)
+    let proxyCheck = NSButton(checkboxWithTitle: "Web proxy for old browsers", target: nil, action: nil)
 
     let ramSizes = [4, 8, 12, 14, 16, 24, 32, 64, 128, 256]
     let screenSizes = ["512x384", "640x480", "800x600", "832x624", "1024x768", "1152x870",
@@ -191,6 +192,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             [label("Printer port:"), row([printerPopup, printerName])],
             [NSGridCell.emptyContentView, note("MIDI ports appear in your Mac's MIDI apps under these names.")],
             [label("Network:"), networkCheck],
+            [NSGridCell.emptyContentView, proxyCheck],
+            [NSGridCell.emptyContentView, note("Lets Netscape and other old browsers open today's sites. In the browser, set the HTTP proxy to 10.0.2.2, port 8765, then open http://midimac/")],
         ])
         grid.rowSpacing = 10
         grid.columnSpacing = 10
@@ -253,6 +256,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         loadPort(prefs.value("seriala"), modemPopup, modemName)
         loadPort(prefs.value("serialb"), printerPopup, printerName)
         networkCheck.state = (prefs.value("ether") ?? "") == "slirp" ? .on : .off
+        proxyCheck.state = (prefs.value("webproxy") ?? "true") == "false" ? .off : .on
         portChanged()
     }
 
@@ -296,6 +300,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             ("seriala", portValue(modemPopup, modemName)),
             ("serialb", portValue(printerPopup, printerName)),
             ("ether", networkCheck.state == .on ? ["slirp"] : []),
+            ("webproxy", [proxyCheck.state == .on ? "true" : "false"]),
         ])
         do {
             try prefs.write(to: prefsPath)
