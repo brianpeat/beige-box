@@ -1,0 +1,688 @@
+// Midi Mac Launcher: the window that opens with Midi Mac. Shows your machines;
+// start one, change its settings, make a new one, or browse disk images.
+//
+// Usage: "Midi Mac Launcher"                    show the launcher
+//        "Midi Mac Launcher" --auto             start the auto-start machine if
+//                                               there is one (hold Option to skip)
+//        "Midi Mac Launcher" <prefs> [--running] [--start <app>]
+//                                               edit one prefs file, then quit
+
+import AppKit
+
+// MARK: - Machine tile
+
+final class MachineTile: NSView {
+    let machine: Machine?          // nil: the "New Machine" tile
+    weak var owner: LauncherController?
+    var selected = false { didSet { needsDisplay = true } }
+    let icon = NSImageView()
+    let nameLabel = NSTextField(labelWithString: "")
+    let detailLabel = NSTextField(labelWithString: "")
+
+    static let size = NSSize(width: 160, height: 150)
+
+    init(machine: Machine?, owner: LauncherController) {
+        self.machine = machine
+        self.owner = owner
+        super.init(frame: NSRect(origin: .zero, size: MachineTile.size))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: MachineTile.size.width).isActive = true
+        heightAnchor.constraint(equalToConstant: MachineTile.size.height).isActive = true
+
+        if machine != nil {
+            icon.image = NSImage(named: NSImage.computerName)
+        } else {
+            icon.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: "New Machine")
+            icon.symbolConfiguration = .init(pointSize: 40, weight: .light)
+            icon.contentTintColor = .secondaryLabelColor
+        }
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        nameLabel.alignment = .center
+        nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        detailLabel.alignment = .center
+        detailLabel.font = .systemFont(ofSize: 11)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.maximumNumberOfLines = 2
+        for v in [icon, nameLabel, detailLabel] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            icon.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 64),
+            icon.heightAnchor.constraint(equalToConstant: 64),
+            nameLabel.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 8),
+            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            detailLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
+            detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+        ])
+        update(running: false)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(running: Bool) {
+        guard let m = machine else {
+            nameLabel.stringValue = "New Machine"
+            nameLabel.textColor = .secondaryLabelColor
+            detailLabel.stringValue = ""
+            return
+        }
+        nameLabel.stringValue = m.name
+        let prefs = m.prefs
+        var parts: [String] = []
+        if running {
+            parts.append("Running")
+        } else if let first = prefs.values("disk").first {
+            let p = first.hasPrefix("*") ? String(first.dropFirst()) : first
+            parts.append(((p as NSString).lastPathComponent as NSString).deletingPathExtension)
+        } else {
+            parts.append("No disk")
+        }
+        let ram = (Int(prefs.value("ramsize") ?? "") ?? 0) >> 20
+        if ram > 0 { parts.append("\(ram) MB") }
+        if LauncherSettings.load().autoStart == m.name { parts.append("starts automatically") }
+        detailLabel.stringValue = parts.joined(separator: " · ")
+        detailLabel.textColor = running ? .systemGreen : .secondaryLabelColor
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if selected {
+            NSColor.selectedContentBackgroundColor.withAlphaComponent(0.18).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill()
+        }
+        if machine == nil {
+            let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 8), xRadius: 10, yRadius: 10)
+            p.setLineDash([5, 4], count: 2, phase: 0)
+            NSColor.tertiaryLabelColor.setStroke()
+            p.stroke()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        owner?.select(self)
+        if event.clickCount == 2 { owner?.startSelected() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        owner?.select(self)
+        return owner?.contextMenu(for: self)
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+}
+
+// MARK: - Launcher window
+
+final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 460),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    var machines: [Machine] = []
+    var tiles: [MachineTile] = []
+    var selectedName: String?
+    let grid = NSStackView()
+    let startButton = NSButton(title: "Start", target: nil, action: nil)
+    let settingsButton = NSButton(title: "Settings…", target: nil, action: nil)
+    let disksButton = NSButton(title: "Browse Disks", target: nil, action: nil)
+    let autoPopup = NSPopUpButton()
+    let hint = NSTextField(labelWithString: "")
+    var running: [String: pid_t] = [:]
+    var timer: Timer?
+    var settingsWindows: [SettingsController] = []
+    var browsers: [DiskBrowser] = []
+    let columns = 4
+
+    override init() {
+        super.init()
+        build()
+        reload()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refreshRunning() }
+    }
+
+    func build() {
+        window.title = "Midi Mac"
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 720, height: 360)
+        window.setFrameAutosaveName("Midi Mac Launcher")
+
+        grid.orientation = .vertical
+        grid.alignment = .leading
+        grid.spacing = 12
+        grid.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        let flipped = FlippedView()
+        flipped.translatesAutoresizingMaskIntoConstraints = false
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        flipped.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: flipped.topAnchor),
+            grid.leadingAnchor.constraint(equalTo: flipped.leadingAnchor),
+            grid.bottomAnchor.constraint(equalTo: flipped.bottomAnchor),
+        ])
+        let scroll = NSScrollView()
+        scroll.documentView = flipped
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        flipped.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
+
+        hint.textColor = .secondaryLabelColor
+        hint.font = .systemFont(ofSize: 12)
+        hint.lineBreakMode = .byWordWrapping
+        hint.maximumNumberOfLines = 3
+        hint.preferredMaxLayoutWidth = 660
+
+        for (b, sel) in [(startButton, #selector(startSelected)), (settingsButton, #selector(settingsForSelected)),
+                         (disksButton, #selector(showDisksMenu(_:)))] {
+            b.bezelStyle = .rounded
+            b.target = self
+            b.action = sel
+        }
+        disksButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+        disksButton.imagePosition = .imageTrailing
+        startButton.keyEquivalent = "\r"
+        autoPopup.target = self
+        autoPopup.action = #selector(autoChanged)
+        let autoLabel = NSTextField(labelWithString: "When Midi Mac opens:")
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bottom = NSStackView(views: [autoLabel, autoPopup, spacer, disksButton, settingsButton, startButton])
+        bottom.orientation = .horizontal
+        bottom.spacing = 8
+        bottom.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 16, right: 20)
+
+        let line = NSBox()
+        line.boxType = .separator
+        let main = NSStackView(views: [scroll, hint, line, bottom])
+        main.orientation = .vertical
+        main.spacing = 0
+        main.setHuggingPriority(.defaultLow, for: .vertical)
+        main.setCustomSpacing(8, after: scroll)
+        main.setCustomSpacing(8, after: hint)
+        hint.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 24).isActive = true
+        for v in [scroll, line, bottom] as [NSView] {
+            v.leadingAnchor.constraint(equalTo: main.leadingAnchor).isActive = true
+            v.trailingAnchor.constraint(equalTo: main.trailingAnchor).isActive = true
+        }
+        window.contentView = main
+    }
+
+    func reload() {
+        Machine.migrateOldPrefs()
+        machines = Machine.all()
+        running = Machine.runningProcesses()
+        if selectedName == nil || !machines.contains(where: { $0.name == selectedName }) {
+            selectedName = machines.first?.name
+        }
+        for v in grid.arrangedSubviews { grid.removeArrangedSubview(v); v.removeFromSuperview() }
+        tiles = machines.map { MachineTile(machine: $0, owner: self) } + [MachineTile(machine: nil, owner: self)]
+        var i = 0
+        while i < tiles.count {
+            let row = NSStackView(views: Array(tiles[i..<min(i + columns, tiles.count)]))
+            row.orientation = .horizontal
+            row.spacing = 12
+            grid.addArrangedSubview(row)
+            i += columns
+        }
+        for t in tiles {
+            if let m = t.machine {
+                t.update(running: running[m.prefsPath] != nil)
+                t.selected = m.name == selectedName
+            }
+        }
+        // When Midi Mac opens
+        let settings = LauncherSettings.load()
+        autoPopup.removeAllItems()
+        autoPopup.addItem(withTitle: "Show this window")
+        for m in machines { autoPopup.addItem(withTitle: "Start \(m.name)") }
+        if let a = settings.autoStart, let i = machines.firstIndex(where: { $0.name == a }) {
+            autoPopup.selectItem(at: i + 1)
+        } else {
+            autoPopup.selectItem(at: 0)
+        }
+        hint.stringValue = machines.isEmpty
+            ? "To get started, click New Machine. You'll need a Mac ROM file (a Quadra 650 ROM is recommended) and a disk image with System 7 installed."
+            : (settings.autoStart != nil
+                ? "Hold Option while opening Midi Mac to see this window instead of starting \(settings.autoStart!)."
+                : "Double-click a Mac to start it. Each Mac is its own set of settings and disks.")
+        updateButtons()
+    }
+
+    func refreshRunning() {
+        let now = Machine.runningProcesses()
+        guard now != running else { return }
+        running = now
+        for t in tiles { if let m = t.machine { t.update(running: running[m.prefsPath] != nil) } }
+        updateButtons()
+    }
+
+    var selectedMachine: Machine? { machines.first { $0.name == selectedName } }
+
+    func updateButtons() {
+        let m = selectedMachine
+        startButton.isEnabled = m != nil
+        startButton.title = m.map { running[$0.prefsPath] != nil ? "Show" : "Start" } ?? "Start"
+        settingsButton.isEnabled = m != nil
+    }
+
+    func select(_ tile: MachineTile) {
+        window.makeFirstResponder(tile)
+        if tile.machine == nil {
+            newMachine()
+            return
+        }
+        selectedName = tile.machine?.name
+        for t in tiles { t.selected = t === tile }
+        updateButtons()
+    }
+
+    // MARK: Actions
+
+    @objc func startSelected() {
+        guard let m = selectedMachine else { return }
+        if let pid = running[m.prefsPath], let app = NSRunningApplication(processIdentifier: pid) {
+            app.activate()
+            return
+        }
+        let p = m.prefs
+        let rom = p.value("rom") ?? ""
+        if rom.isEmpty || !FileManager.default.fileExists(atPath: rom) {
+            alert("\(m.name) needs a ROM file", "Choose a Mac ROM file in its settings first.") { self.openSettings(m) }
+            return
+        }
+        let disks = p.values("disk").map { $0.hasPrefix("*") ? String($0.dropFirst()) : $0 }
+        if disks.isEmpty {
+            alert("\(m.name) has no disks", "Add a startup disk in its settings first.") { self.openSettings(m) }
+            return
+        }
+        m.start { error in
+            if let e = error { self.alert("Could not start \(m.name)", e.localizedDescription) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.refreshRunning() }
+        }
+    }
+
+    @objc func settingsForSelected() {
+        if let m = selectedMachine { openSettings(m) }
+    }
+
+    func openSettings(_ m: Machine, isNew: Bool = false) {
+        if let open = settingsWindows.first(where: { $0.machine?.name == m.name }) {
+            open.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let c = SettingsController(prefsPath: m.prefsPath, running: running[m.prefsPath] != nil, startApp: nil,
+                                   machine: m, isNew: isNew)
+        c.onDone = { [weak self, weak c] saved in
+            guard let self = self else { return }
+            self.settingsWindows.removeAll { $0 === c }
+            if let s = saved { self.selectedName = s.name }
+            self.reload()
+        }
+        settingsWindows.append(c)
+        c.window.center()
+        c.window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func newMachine() {
+        do {
+            let m = try Machine.create(named: "New Mac", like: selectedMachine)
+            openSettings(m, isNew: true)
+        } catch {
+            alert("Could not make a new machine", error.localizedDescription)
+        }
+    }
+
+    @objc func duplicateSelected() {
+        guard let m = selectedMachine else { return }
+        let copy = Machine(name: Machine.uniqueName("\(m.name) copy"))
+        do {
+            try FileManager.default.copyItem(atPath: m.folder, toPath: copy.folder)
+            var p = copy.prefs
+            p.set([("title", [copy.name])])
+            try p.write(to: copy.prefsPath)
+            selectedName = copy.name
+            reload()
+            openSettings(copy)
+        } catch {
+            alert("Could not duplicate \(m.name)", error.localizedDescription)
+        }
+    }
+
+    @objc func deleteSelected() {
+        guard let m = selectedMachine else { return }
+        if running[m.prefsPath] != nil {
+            alert("\(m.name) is running", "Shut it down before deleting it.")
+            return
+        }
+        let a = NSAlert()
+        a.messageText = "Delete \(m.name)?"
+        a.informativeText = "Its settings move to the Trash. Its disk images aren't touched."
+        a.addButton(withTitle: "Move to Trash")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { r in
+            guard r == .alertFirstButtonReturn else { return }
+            NSWorkspace.shared.recycle([URL(fileURLWithPath: m.folder)]) { _, error in
+                if let e = error { self.alert("Could not delete \(m.name)", e.localizedDescription) }
+                var s = LauncherSettings.load()
+                if s.autoStart == m.name { s.autoStart = nil; s.save() }
+                self.reload()
+            }
+        }
+    }
+
+    @objc func showSelectedInFinder() {
+        if let m = selectedMachine { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: m.prefsPath)]) }
+    }
+
+    @objc func toggleAutoStart() {
+        guard let m = selectedMachine else { return }
+        var s = LauncherSettings.load()
+        s.autoStart = s.autoStart == m.name ? nil : m.name
+        s.save()
+        reload()
+    }
+
+    @objc func autoChanged() {
+        var s = LauncherSettings.load()
+        let i = autoPopup.indexOfSelectedItem
+        s.autoStart = i <= 0 ? nil : machines[i - 1].name
+        s.save()
+        reload()
+    }
+
+    func contextMenu(for tile: MachineTile) -> NSMenu? {
+        guard let m = tile.machine else { return nil }
+        let menu = NSMenu()
+        menu.addItem(withTitle: running[m.prefsPath] != nil ? "Show" : "Start", action: #selector(startSelected), keyEquivalent: "")
+        menu.addItem(withTitle: "Settings…", action: #selector(settingsForSelected), keyEquivalent: "")
+        menu.addItem(.separator())
+        for item in disksMenu(for: m).items {
+            if item.isSeparatorItem { break }
+            menu.addItem(item.copy() as! NSMenuItem)
+        }
+        menu.addItem(.separator())
+        let auto = menu.addItem(withTitle: "Start Automatically", action: #selector(toggleAutoStart), keyEquivalent: "")
+        auto.state = LauncherSettings.load().autoStart == m.name ? .on : .off
+        menu.addItem(withTitle: "Duplicate", action: #selector(duplicateSelected), keyEquivalent: "")
+        menu.addItem(withTitle: "Show in Finder", action: #selector(showSelectedInFinder), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Delete…", action: #selector(deleteSelected), keyEquivalent: "")
+        for i in menu.items where i.target == nil && i.action != nil { i.target = self }
+        return menu
+    }
+
+    // The selected machine's disks, then other choices
+    func disksMenu(for m: Machine?) -> NSMenu {
+        let menu = NSMenu()
+        if let m = m {
+            for d in m.prefs.values("disk") {
+                let path = d.hasPrefix("*") ? String(d.dropFirst()) : d
+                let item = NSMenuItem(title: "Browse \((path as NSString).lastPathComponent)",
+                                      action: #selector(browseDiskItem(_:)), keyEquivalent: "")
+                item.representedObject = path
+                item.target = self
+                item.isEnabled = FileManager.default.fileExists(atPath: path)
+                menu.addItem(item)
+            }
+            if menu.items.isEmpty {
+                let none = NSMenuItem(title: "\(m.name) has no disks", action: nil, keyEquivalent: "")
+                none.isEnabled = false
+                menu.addItem(none)
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Open Disk Image…", action: #selector(openDiskImage), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Blank Disk Image…", action: #selector(newDiskImage), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc func showDisksMenu(_ sender: NSButton) {
+        let menu = disksMenu(for: selectedMachine)
+        menu.autoenablesItems = false
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc func browseDiskItem(_ sender: NSMenuItem) {
+        if let p = sender.representedObject as? String { browse(p) }
+    }
+
+    @objc func openDiskImage() {
+        let p = NSOpenPanel()
+        p.canChooseFiles = true
+        p.allowsMultipleSelection = true
+        p.message = "Choose an HFS (Mac OS Standard) disk image to browse: .dsk, .img, .hfv, .image, .iso, .toast"
+        guard p.runModal() == .OK else { return }
+        for u in p.urls { browse(u.path) }
+    }
+
+    // Which machine (running or not) uses this image
+    func machineUsing(_ path: String) -> (Machine, Bool)? {
+        let real = (path as NSString).resolvingSymlinksInPath
+        var found: (Machine, Bool)? = nil
+        for m in machines {
+            for d in m.prefs.values("disk") {
+                let p = ((d.hasPrefix("*") ? String(d.dropFirst()) : d) as NSString).resolvingSymlinksInPath
+                if p == real {
+                    let isRunning = running[m.prefsPath] != nil
+                    if found == nil || isRunning { found = (m, isRunning) }
+                }
+            }
+        }
+        return found
+    }
+
+    func browse(_ path: String) {
+        if let b = browsers.first(where: { $0.volume.originalPath == path }) {
+            b.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        do {
+            let v = try HFSVolume(path: path, allowSnapshot: true)
+            let user = machineUsing(path)
+            let b = DiskBrowser(volume: v, inUseBy: v.isSnapshot && user?.1 == true ? user?.0.name : nil)
+            b.onClose = { [weak self, weak b] in self?.browsers.removeAll { $0 === b } }
+            browsers.append(b)
+            b.window.makeKeyAndOrderFront(nil)
+        } catch {
+            alert("Can't open \((path as NSString).lastPathComponent)", error.localizedDescription)
+        }
+    }
+
+    @objc func newDiskImage() {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = "Untitled.dsk"
+        p.message = "Make a new, empty disk image (Mac OS Standard)."
+        let sizes: [(String, Int64)] = [("800 KB floppy", 819_200), ("1.4 MB floppy", 1_474_560), ("20 MB", 20 << 20),
+                                        ("100 MB", 100 << 20), ("250 MB", 250 << 20), ("500 MB", 500 << 20),
+                                        ("1 GB", 1 << 30), ("2 GB (the most for HFS)", (2 << 30) - (1 << 20))]
+        let sizePopup = NSPopUpButton()
+        sizePopup.addItems(withTitles: sizes.map { $0.0 })
+        sizePopup.selectItem(at: 3)
+        let addCheck = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+        let rows: NSStackView
+        if let m = selectedMachine {
+            addCheck.title = "Add it to \(m.name)"
+            addCheck.state = .on
+            rows = NSStackView(views: [NSTextField(labelWithString: "Size:"), sizePopup, addCheck])
+        } else {
+            rows = NSStackView(views: [NSTextField(labelWithString: "Size:"), sizePopup])
+        }
+        rows.orientation = .horizontal
+        rows.spacing = 8
+        rows.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        rows.setFrameSize(rows.fittingSize)
+        p.accessoryView = rows
+        guard p.runModal() == .OK, let url = p.url else { return }
+        let name = (url.lastPathComponent as NSString).deletingPathExtension
+        do {
+            try HFSVolume.createImage(at: url.path, name: name, bytes: sizes[sizePopup.indexOfSelectedItem].1)
+        } catch {
+            alert("Could not make the disk image", error.localizedDescription)
+            return
+        }
+        if let m = selectedMachine, addCheck.state == .on {
+            var prefs = m.prefs
+            prefs.set([("disk", prefs.values("disk") + [url.path])])
+            try? prefs.write(to: m.prefsPath)
+            reload()
+        }
+        browse(url.path)
+    }
+
+    func alert(_ title: String, _ text: String, then: (() -> Void)? = nil) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        if window.isVisible {
+            a.beginSheetModal(for: window) { _ in then?() }
+        } else {
+            a.runModal()
+            then?()
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(startSelected), #selector(settingsForSelected), #selector(duplicateSelected),
+             #selector(deleteSelected), #selector(showSelectedInFinder), #selector(toggleAutoStart):
+            return selectedMachine != nil
+        default:
+            return true
+        }
+    }
+
+    @objc func showWindow() {
+        reload()
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var launcher: LauncherController?
+    var standalone: SettingsController?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { launcher?.showWindow() }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // The launcher stays while it has browsers or settings open; once everything is closed, quit
+        true
+    }
+
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        guard let l = launcher else { return }
+        for f in filenames { l.browse(f) }
+        sender.reply(toOpenOrPrint: .success)
+    }
+}
+
+func buildMenus(launcher: LauncherController?) {
+    let menu = NSMenu()
+    let appItem = NSMenuItem()
+    menu.addItem(appItem)
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "About Midi Mac", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    appMenu.addItem(.separator())
+    appMenu.addItem(withTitle: "Hide Midi Mac", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(withTitle: "Quit Midi Mac Launcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appItem.submenu = appMenu
+
+    if let l = launcher {
+        let fileItem = NSMenuItem()
+        menu.addItem(fileItem)
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "New Machine…", action: #selector(LauncherController.newMachine), keyEquivalent: "n").target = l
+        file.addItem(withTitle: "New Blank Disk Image…", action: #selector(LauncherController.newDiskImage), keyEquivalent: "N").target = l
+        file.addItem(withTitle: "Open Disk Image…", action: #selector(LauncherController.openDiskImage), keyEquivalent: "o").target = l
+        file.addItem(.separator())
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = file
+
+        let machineItem = NSMenuItem()
+        menu.addItem(machineItem)
+        let mm = NSMenu(title: "Machine")
+        mm.addItem(withTitle: "Start", action: #selector(LauncherController.startSelected), keyEquivalent: "r").target = l
+        mm.addItem(withTitle: "Settings…", action: #selector(LauncherController.settingsForSelected), keyEquivalent: ",").target = l
+        mm.addItem(withTitle: "Start Automatically", action: #selector(LauncherController.toggleAutoStart), keyEquivalent: "").target = l
+        mm.addItem(withTitle: "Duplicate", action: #selector(LauncherController.duplicateSelected), keyEquivalent: "d").target = l
+        mm.addItem(withTitle: "Show in Finder", action: #selector(LauncherController.showSelectedInFinder), keyEquivalent: "").target = l
+        mm.addItem(.separator())
+        mm.addItem(withTitle: "Delete…", action: #selector(LauncherController.deleteSelected), keyEquivalent: "\u{8}").target = l
+        machineItem.submenu = mm
+    }
+
+    let editItem = NSMenuItem()
+    menu.addItem(editItem)
+    let editMenu = NSMenu(title: "Edit")
+    editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editItem.submenu = editMenu
+
+    let windowItem = NSMenuItem()
+    menu.addItem(windowItem)
+    let windowMenu = NSMenu(title: "Window")
+    windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    if let l = launcher {
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Midi Mac Launcher", action: #selector(LauncherController.showWindow), keyEquivalent: "0").target = l
+    }
+    windowItem.submenu = windowMenu
+    NSApp.windowsMenu = windowMenu
+    NSApp.mainMenu = menu
+}
+
+// MARK: - Main
+
+let args = CommandLine.arguments
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+
+if args.count >= 2, !args[1].hasPrefix("-") {
+    // Edit one prefs file (from a running Midi Mac's Settings… or first-run setup)
+    var startApp: String? = nil
+    if let i = args.firstIndex(of: "--start"), i + 1 < args.count { startApp = args[i + 1] }
+    buildMenus(launcher: nil)
+    let c = SettingsController(prefsPath: args[1], running: args.contains("--running"), startApp: startApp)
+    delegate.standalone = c
+    c.window.center()
+    c.window.makeKeyAndOrderFront(nil)
+} else {
+    try? FileManager.default.createDirectory(atPath: (Paths.support as NSString).appendingPathComponent("Shared"),
+                                             withIntermediateDirectories: true)
+    Machine.migrateOldPrefs()
+    let settings = LauncherSettings.load()
+    let option = NSEvent.modifierFlags.contains(.option)
+    if args.contains("--auto"), !option, let name = settings.autoStart,
+       let m = Machine.all().first(where: { $0.name == name }) {
+        // Start the auto-start machine without showing the launcher
+        if let pid = Machine.runningProcesses()[m.prefsPath], let a = NSRunningApplication(processIdentifier: pid) {
+            a.activate()
+            exit(0)
+        }
+        m.start { _ in exit(0) }
+        app.run()
+    }
+    let launcher = LauncherController()
+    delegate.launcher = launcher
+    buildMenus(launcher: launcher)
+    if UserDefaults.standard.string(forKey: "NSWindow Frame Midi Mac Launcher") == nil { launcher.window.center() }
+    launcher.window.makeKeyAndOrderFront(nil)
+}
+app.activate(ignoringOtherApps: true)
+app.run()

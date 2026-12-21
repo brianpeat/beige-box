@@ -7,8 +7,8 @@
  *  the Free Software Foundation; either version 2 of the License, or
  *  (at your option) any later version.
  *
- *  - "Settings..." opens Midi Mac Settings.app (in the bundle's Resources) on the
- *    prefs file this emulator was started with.
+ *  - "Settings..." opens Midi Mac Launcher.app (in the bundle's Resources) on the
+ *    prefs file this emulator was started with; "Show Launcher" opens its window.
  *  - "Disks" menu and title bar buttons: mount a disk image, open the shared
  *    folder, settings.
  *  - Dropping a disk image on the window mounts it; dropping anything else
@@ -254,6 +254,7 @@ void MidiMacHandleDrop(const char *cpath)
 
 @interface MidiMacActions : NSObject
 - (void)openSettings:(id)sender;
+- (void)showLauncher:(id)sender;
 - (void)mountImage:(id)sender;
 - (void)openShared:(id)sender;
 @end
@@ -261,13 +262,29 @@ void MidiMacHandleDrop(const char *cpath)
 @implementation MidiMacActions
 - (void)openSettings:(id)sender
 {
-	NSString *helper = bundle_resource(@"Midi Mac Settings.app");
+	NSString *helper = bundle_resource(@"Midi Mac Launcher.app");
 	if (helper == nil || ![[NSFileManager defaultManager] fileExistsAtPath:helper] || prefs_file == nil) {
 		NSBeep();
 		return;
 	}
+	// Its own copy of the launcher app, showing just this Mac's settings
 	NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
 	config.arguments = @[prefs_file, @"--running"];
+	config.activates = YES;
+	config.createsNewApplicationInstance = YES;
+	[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:helper]
+										  configuration:config
+									  completionHandler:nil];
+}
+
+- (void)showLauncher:(id)sender
+{
+	NSString *helper = bundle_resource(@"Midi Mac Launcher.app");
+	if (helper == nil || ![[NSFileManager defaultManager] fileExistsAtPath:helper]) {
+		NSBeep();
+		return;
+	}
+	NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
 	config.activates = YES;
 	[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:helper]
 										  configuration:config
@@ -392,6 +409,8 @@ void MidiMacInstallMenu(const char *prefs_path)
 			NSMenu *disks = [[NSMenu alloc] initWithTitle:@"Disks"];
 			add_item(disks, @"Mount Disk Image\u2026", @selector(mountImage:), @"");
 			add_item(disks, @"Open Shared Folder", @selector(openShared:), @"");
+			[disks addItem:[NSMenuItem separatorItem]];
+			add_item(disks, @"Show Midi Mac Launcher", @selector(showLauncher:), @"");
 			NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Disks" action:nil keyEquivalent:@""];
 			top.submenu = disks;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)1, [main_menu numberOfItems])];

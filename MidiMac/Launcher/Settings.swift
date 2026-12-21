@@ -1,57 +1,11 @@
-// Midi Mac Settings: a native editor for Midi Mac's Basilisk II prefs file.
+// Midi Mac Launcher: the settings window for one machine (a Basilisk II prefs file).
 //
-// Usage: "Midi Mac Settings" <prefs-file> [--running] [--start <Midi Mac.app>]
-//   --running   Midi Mac is open; changes apply the next time it starts.
-//   --start     After saving, open this app (first-run setup).
+// Opened from the launcher (with a machine: has a Name field, closes when done)
+// or on its own from a running Midi Mac (quits when done).
 //
-// Lines the panel does not manage are kept as they are.
+// Lines the window does not manage are kept as they are.
 
 import AppKit
-
-// MARK: - Prefs file model
-
-struct PrefsFile {
-    var lines: [(key: String, value: String)] = []   // key "" = comment or blank line (value holds it)
-
-    init(path: String) {
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
-        for raw in text.components(separatedBy: "\n") {
-            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
-            if line.isEmpty || line.hasPrefix("#") {
-                lines.append(("", line))
-                continue
-            }
-            if let sp = line.firstIndex(of: " ") {
-                lines.append((String(line[..<sp]), String(line[line.index(after: sp)...])))
-            } else {
-                lines.append((line, ""))
-            }
-        }
-        while let last = lines.last, last.key.isEmpty, last.value.isEmpty { lines.removeLast() }
-    }
-
-    func value(_ key: String) -> String? { lines.first { $0.key == key }?.value }
-    func values(_ key: String) -> [String] { lines.filter { $0.key == key }.map { $0.value } }
-
-    // Replace every line for these keys with the new values, keeping the rest in order.
-    mutating func set(_ managed: [(String, [String])]) {
-        let keys = Set(managed.map { $0.0 })
-        let kept = lines.filter { !keys.contains($0.key) }
-        var out: [(key: String, value: String)] = []
-        for (k, vs) in managed { for v in vs { out.append((k, v)) } }
-        lines = out + kept
-    }
-
-    func write(to path: String) throws {
-        let text = lines.map { $0.key.isEmpty ? $0.value : ($0.value.isEmpty ? $0.key : "\($0.key) \($0.value)") }
-            .joined(separator: "\n") + "\n"
-        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
-                                                withIntermediateDirectories: true)
-        try text.write(toFile: path, atomically: true, encoding: .utf8)
-    }
-}
-
-struct Disk { var path: String; var readOnly: Bool }
 
 // MARK: - Window controller
 
@@ -59,6 +13,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let prefsPath: String
     let running: Bool
     let startApp: String?
+    let machine: Machine?          // nil: opened on its own, quit when done
+    let isNew: Bool
+    var onDone: ((Machine?) -> Void)? = nil
+    var finished = false
+    let nameField = NSTextField()
     var prefs: PrefsFile
     var disks: [Disk] = []
 
@@ -86,11 +45,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let depths: [(String, Int)] = [("Black & White", 1), ("4 Grays", 2), ("16 Colors", 4),
                                    ("256 Colors", 8), ("Thousands", 16), ("Millions", 32)]
 
-    init(prefsPath: String, running: Bool, startApp: String?) {
-        self.prefsPath = prefsPath
+    init(prefsPath: String, running: Bool, startApp: String?, machine: Machine? = nil, isNew: Bool = false) {
+        self.prefsPath = machine?.prefsPath ?? prefsPath
         self.running = running
         self.startApp = startApp
-        self.prefs = PrefsFile(path: prefsPath)
+        self.machine = machine
+        self.isNew = isNew
+        self.prefs = PrefsFile(path: machine?.prefsPath ?? prefsPath)
         super.init()
         build()
         load()
@@ -125,8 +86,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     func build() {
-        window.title = "Midi Mac Settings"
+        window.title = machine.map { isNew ? "New Machine" : "\($0.name) Settings" } ?? "Midi Mac Settings"
         window.delegate = self
+        window.isReleasedWhenClosed = false
 
         romField.placeholderString = "Choose a Mac ROM file (Quadra 650 recommended)"
         sharedField.placeholderString = "None"
@@ -177,7 +139,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             n.widthAnchor.constraint(equalToConstant: 220).isActive = true
         }
 
-        let grid = NSGridView(views: [
+        nameField.stringValue = machine?.name ?? ""
+        nameField.widthAnchor.constraint(equalToConstant: 330).isActive = true
+        var rows: [[NSView]] = []
+        if machine != nil { rows.append([label("Name:"), nameField]) }
+        let grid = NSGridView(views: rows + [
             [label("ROM:"), row([romField, button("Choose…", #selector(chooseROM))])],
             [label("Disks:"), scroll],
             [NSGridCell.emptyContentView, diskButtons],
@@ -200,16 +166,17 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .none
         grid.yPlacement = .center
-        grid.cell(atColumnIndex: 0, rowIndex: 1).yPlacement = .top
-        ramWarningRow = grid.row(at: 6)
+        let offset = rows.count
+        grid.cell(atColumnIndex: 0, rowIndex: 1 + offset).yPlacement = .top
+        ramWarningRow = grid.row(at: 6 + offset)
 
         let cancel = button("Cancel", #selector(cancel))
         cancel.keyEquivalent = "\u{1b}"
-        let save = button(startApp != nil ? "Save and Start" : "Save", #selector(save))
+        let save = button(startApp != nil ? "Save and Start" : (isNew ? "Create" : "Save"), #selector(save))
         save.keyEquivalent = "\r"
         var bottom: [NSView] = []
         if running {
-            bottom.append(note("Midi Mac is running. Changes take effect the next time it starts."))
+            bottom.append(note("This Mac is running. Changes take effect the next time it starts."))
         }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -290,6 +257,32 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             return
         }
         let size = sizePopup.titleOfSelectedItem!.replacingOccurrences(of: " × ", with: "/")
+        // Renaming a machine renames its folder
+        var target = machine
+        if let m = machine {
+            let newName = Machine.cleanName(nameField.stringValue)
+            if newName != m.name {
+                if running {
+                    alert("Can't rename a running Mac", "Shut down \(m.name) first, then rename it.")
+                    return
+                }
+                let dest = Machine(name: newName)
+                if FileManager.default.fileExists(atPath: dest.folder) {
+                    alert("That name is taken", "Another machine is already called \(newName).")
+                    return
+                }
+                do {
+                    try FileManager.default.moveItem(atPath: m.folder, toPath: dest.folder)
+                } catch {
+                    alert("Could not rename", error.localizedDescription)
+                    return
+                }
+                var s = LauncherSettings.load()
+                if s.autoStart == m.name { s.autoStart = newName; s.save() }
+                target = dest
+            }
+            prefs.set([("title", [target!.name])])
+        }
         prefs.set([
             ("rom", [romField.stringValue]),
             ("disk", disks.map { ($0.readOnly ? "*" : "") + $0.path }),
@@ -303,9 +296,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             ("webproxy", [proxyCheck.state == .on ? "true" : "false"]),
         ])
         do {
-            try prefs.write(to: prefsPath)
+            try prefs.write(to: target?.prefsPath ?? prefsPath)
         } catch {
             alert("Could not save settings", error.localizedDescription)
+            return
+        }
+        if machine != nil {
+            finish(target)
             return
         }
         if let app = startApp {
@@ -318,8 +315,26 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         }
     }
 
-    @objc func cancel() { NSApp.terminate(nil) }
-    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+    @objc func cancel() {
+        if machine == nil { NSApp.terminate(nil); return }
+        if isNew, let m = machine { try? FileManager.default.removeItem(atPath: m.folder) }
+        finish(nil)
+    }
+
+    func finish(_ m: Machine?) {
+        finished = true
+        onDone?(m)
+        window.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if machine == nil { NSApp.terminate(nil); return }
+        if !finished {
+            finished = true
+            if isNew, let m = machine { try? FileManager.default.removeItem(atPath: m.folder) }
+            onDone?(nil)
+        }
+    }
 
     func alert(_ title: String, _ text: String) {
         let a = NSAlert()
@@ -415,37 +430,3 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 }
 
-// MARK: - Main
-
-let args = CommandLine.arguments
-guard args.count >= 2 else {
-    FileHandle.standardError.write("usage: \(args[0]) <prefs-file> [--running] [--start <app>]\n".data(using: .utf8)!)
-    exit(2)
-}
-var startApp: String? = nil
-if let i = args.firstIndex(of: "--start"), i + 1 < args.count { startApp = args[i + 1] }
-
-let app = NSApplication.shared
-app.setActivationPolicy(.regular)
-
-let menu = NSMenu()
-let appItem = NSMenuItem()
-menu.addItem(appItem)
-let appMenu = NSMenu()
-appMenu.addItem(withTitle: "Quit Midi Mac Settings", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-appItem.submenu = appMenu
-let editItem = NSMenuItem()
-menu.addItem(editItem)
-let editMenu = NSMenu(title: "Edit")
-editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-editItem.submenu = editMenu
-app.mainMenu = menu
-
-let controller = SettingsController(prefsPath: args[1], running: args.contains("--running"), startApp: startApp)
-controller.window.center()
-controller.window.makeKeyAndOrderFront(nil)
-app.activate(ignoringOtherApps: true)
-app.run()

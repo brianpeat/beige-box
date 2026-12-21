@@ -15,13 +15,25 @@ cp "$ROOT/MidiMac/midimac" "$APP/Contents/MacOS/midimac"
 cp "$ROOT/MidiMac/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/MidiMac/prefs.template" "$APP/Contents/Resources/prefs.template"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$APP/Contents/Resources/BasiliskII.icns"
-# Settings panel
-SET="$APP/Contents/Resources/Midi Mac Settings.app"
-mkdir -p "$SET/Contents/MacOS" "$SET/Contents/Resources"
-swiftc -O -o "$SET/Contents/MacOS/Midi Mac Settings" "$ROOT/MidiMac/Settings/main.swift"
+# Launcher (machines, settings, disk browser)
+SET="$APP/Contents/Resources/Midi Mac Launcher.app"
+mkdir -p "$SET/Contents/MacOS" "$SET/Contents/Resources/hfsutils"
+swiftc -O -o "$SET/Contents/MacOS/Midi Mac Launcher" "$ROOT"/MidiMac/Launcher/*.swift
 swiftc -O -o "$APP/Contents/MacOS/midimac-proxy" "$ROOT/MidiMac/Proxy/main.swift"
-cp "$ROOT/MidiMac/Settings/Info.plist" "$SET/Contents/Info.plist"
+cp "$ROOT/MidiMac/Launcher/Info.plist" "$SET/Contents/Info.plist"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$SET/Contents/Resources/BasiliskII.icns"
+# hfsutils (GPL, Robert Leslie) lets the disk browser read and write HFS images
+HFSU="${HFSUTILS:-$(brew --prefix hfsutils 2>/dev/null)}"
+if [ -x "$HFSU/bin/hmount" ]; then
+  for t in hmount humount hls hcopy hdel hmkdir hrmdir hrename hformat hvol; do
+    cp "$HFSU/bin/$t" "$SET/Contents/Resources/hfsutils/$t"
+    chmod u+w "$SET/Contents/Resources/hfsutils/$t"
+  done
+  cp "$HFSU/COPYING" "$SET/Contents/Resources/hfsutils/COPYING"
+else
+  echo "warning: hfsutils not found (brew install hfsutils); the disk browser won't work" >&2
+fi
+find "$SET/Contents/Resources/hfsutils" -type f -perm -u+x -exec codesign --force -s - {} \;
 codesign --force -s - "$SET"
 codesign --force -s - "$APP"
 echo "Built $APP"

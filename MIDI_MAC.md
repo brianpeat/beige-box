@@ -30,6 +30,8 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
 | Web proxy for old browsers | Works with iCab 2.9.9 (68k) on System 7.6.1 |
+| Launcher with several machines | Works |
+| Disk browser (HFS images on the host) | Works; read-only copy while a running Mac uses the disk |
 | Apps that use the Serial Driver instead of the chip | Bridged too (not widely tested) |
 | OMS, MIDI Manager, FreeMIDI | Not tested yet |
 | Mac OS 8.x | Not tested yet |
@@ -83,30 +85,71 @@ cd ../../..
 MidiMac/make_app.sh
 ```
 
-This writes `build/Midi Mac.app`, with the Settings panel (`MidiMac/Settings/main.swift`,
+This writes `build/Midi Mac.app`, with the launcher (`MidiMac/Launcher/*.swift`,
 built with `swiftc`) inside it. The app links against the Homebrew libraries,
-so it runs on Macs that have them installed.
+so it runs on Macs that have them installed. The disk browser needs hfsutils
+(`brew install hfsutils`); `make_app.sh` copies its tools into the app.
 
 ## Using it
 
-Open `Midi Mac.app`. On first run it opens **Midi Mac Settings**: choose your ROM
-file, add your startup disk image, and click **Save and Start**.
+Open `Midi Mac.app`. It opens the **launcher**: a window with an icon for each
+of your machines. A machine is a set of settings: a ROM, disks, memory, screen,
+ports and so on. From the launcher you can:
 
-To change settings later, choose **Midi Mac > Settings…** (Command-comma) or click
-the gear in the window's title bar while Midi Mac is running. Changes take effect the next time Midi Mac starts. You can
-also open the panel without starting the emulator:
+- **Start** a machine (or double-click it). Several can run at once, each in its
+  own window. If it's already running, **Show** brings it to the front.
+- **Settings…** for the selected machine, including its name.
+- **New Machine** (the tile with the plus, or File > New Machine). It starts with
+  the ROM of your other machines filled in.
+- **Browse Disks**: open the selected machine's disks, any other disk image, or
+  make a new blank disk image, in the disk browser (below).
+- Right-click a machine to duplicate it, delete it (its settings go to the
+  Trash; its disk images aren't touched), show it in the Finder, or make it
+  start automatically.
 
-```
-"Midi Mac.app/Contents/MacOS/midimac" --settings
-```
+**When Midi Mac opens** (bottom left) picks between showing the launcher and
+starting one machine straight away. Hold Option while opening Midi Mac to get the
+launcher anyway. While a machine is running, choose **Disks > Show Midi Mac
+Launcher** to get back to it.
 
-The Settings panel covers the ROM, disk images (in startup order, each optionally
+To change a running machine's settings, choose **Midi Mac > Settings…**
+(Command-comma) or click the gear in its title bar. Changes take effect the next
+time it starts.
+
+The settings cover the ROM, disk images (in startup order, each optionally
 read-only), the shared folder, memory, screen size and colors, the modem and
 printer ports (MIDI or off, with optional port names) and network access.
 
-Settings are stored in `~/Library/Application Support/Midi Mac/prefs`, along with
-a `Shared` folder. Anything you put in the shared folder appears on the old Mac as
-a disk called **Shared**.
+Machines are stored in `~/Library/Application Support/Midi Mac/Machines`, one
+folder each, holding its `prefs` file and its PRAM (`xpram`: the startup disk
+choice and control panel settings). The first time the launcher opens, an older
+single `prefs` file becomes the first machine and is kept as `prefs (before
+machines)`. The support folder also has a `Shared` folder. Anything you put in a
+machine's shared folder appears on the old Mac as a disk called **Shared**.
+
+### The disk browser
+
+Opens a classic Mac disk image on this Mac, whether or not Midi Mac is running
+and whatever system is on it, and lists its files and folders with their type and
+creator, size and date.
+
+- Drag files out to the Finder, or select them and click **Copy to Mac…**.
+  Resource forks, type and creator come along, so old applications and documents
+  stay intact on this Mac and can be copied back later.
+- Drag files and folders in from the Finder, or click **Add Files…**. Files
+  without a Mac type get one from their extension (.sit, .txt, .mid, .jpg…).
+- **New Folder**, **Rename…** and **Delete** (there's no Trash on the disk image,
+  so deleting is for good).
+- Double-click a file, or right-click > **Open on This Mac**, to open a copy with
+  this Mac's apps (text, pictures, MIDI files, PDFs).
+- **New Blank Disk Image…** makes an empty disk from 800 KB to 2 GB, and can add
+  it to the selected machine.
+
+It reads HFS (Mac OS Standard) disks: raw images (.dsk, .hfv, .img), partitioned
+images, CD images and Disk Copy 4.2 images (read-only). If a running machine is
+using a disk, the browser shows a read-only copy of it as it was when you opened
+it; shut that machine down to make changes. Mac OS Extended (HFS+) disks aren't
+supported. The browser uses hfsutils by Robert Leslie (GPL).
 
 ### The title bar and the Disks menu
 
@@ -120,6 +163,8 @@ The emulator window has three buttons at the right of its title bar, also in the
   image, drag it to the Trash or choose **Put Away** on the old Mac.
 - **Open Shared Folder** (folder): shows the shared folder in the Finder.
 - **Settings** (gear).
+
+The Disks menu also has **Show Midi Mac Launcher**.
 
 Disk Copy images (.img, .image, .smi) are not mounted directly: copy them to the
 Shared disk and open them with Disk Copy on the old Mac.
@@ -170,7 +215,7 @@ connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
 
 ### Editing `prefs` by hand
 
-The Settings panel keeps any lines it does not manage, so you can add other
+Each machine's `prefs` file is a Basilisk II prefs file. The settings window keeps any lines it does not manage, so you can add other
 Basilisk II settings by hand.
 
 | Line | Meaning |

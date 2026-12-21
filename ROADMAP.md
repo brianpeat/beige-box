@@ -1,7 +1,8 @@
 # Midi Mac roadmap
 
 Ideas collected so far, grouped by area. Numbers are for reference, not order.
-Next: pick from the list below. The web proxy (1) is built and tested with iCab.
+Next: pick from the list below. Built so far: the web proxy (1), the launcher (2)
+and the disk browser (3).
 
 ## Internet
 
@@ -72,3 +73,7 @@ Next: pick from the list below. The web proxy (1) is built and tested with iCab.
 - Drag and drop from the host, Shared disk refreshing on its own.
 - Monitors offers screen sizes up to the display size.
 - Web proxy for old browsers, tested with iCab 2.9.9 on System 7.6.1.
+- Launcher with several machines, each with its own settings and PRAM, and
+  optional auto-start.
+- Disk browser for HFS images: drag in and out with resource forks, new
+  folders, rename, delete, new blank disks, read-only copies of disks in use.

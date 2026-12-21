@@ -1,36 +1,34 @@
 #!/bin/sh
-# Midi Mac launcher.
-# Uses ~/Library/Application Support/Midi Mac/prefs unless --config is given.
-# On first run it creates that folder, a default prefs file and a Shared folder,
-# and opens Midi Mac Settings if no ROM has been chosen yet.
-# "midimac --settings" opens Midi Mac Settings without starting the emulator.
+# Midi Mac launcher script.
+#   midimac                    open the launcher (or start the machine set to
+#                              start automatically; hold Option to skip that)
+#   midimac --machine <folder> start the machine in that folder (its prefs file
+#                              is <folder>/prefs)
+#   midimac --config <prefs>   start Basilisk II with any prefs file
+#   midimac --settings         open the launcher
+# Machines live in ~/Library/Application Support/Midi Mac/Machines.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 RES="$DIR/../Resources"
 SUPPORT="$HOME/Library/Application Support/Midi Mac"
-PREFS="$SUPPORT/prefs"
+LAUNCHER="$RES/Midi Mac Launcher.app"
 
 case " $* " in
   *" --config "*) exec "$DIR/BasiliskII" "$@" ;;
 esac
 
 mkdir -p "$SUPPORT/Shared"
-if [ ! -f "$PREFS" ]; then
-  sed "s|@SUPPORT@|$SUPPORT|g" "$RES/prefs.template" > "$PREFS"
+
+if [ "$1" = "--machine" ] && [ -n "$2" ]; then
+  PREFS="$2/prefs"
+  shift 2
+  # Web proxy for old browsers (10.0.2.2:8765 inside the emulated Mac). It quits
+  # when this Mac does: after exec, Midi Mac is its parent. If another Mac is
+  # already running one, this one fails to listen and quits, and both share it.
+  if [ "$(sed -n 's/^webproxy //p' "$PREFS" | head -1)" != "false" ] && grep -q '^ether slirp' "$PREFS"; then
+    "$DIR/midimac-proxy" --port 8765 --watch-parent 2>/dev/null &
+  fi
+  exec "$DIR/BasiliskII" --config "$PREFS" "$@"
 fi
 
-APP="$(cd "$DIR/../.." && pwd)"
-SETTINGS="$RES/Midi Mac Settings.app"
-ROM="$(sed -n 's/^rom //p' "$PREFS" | head -1)"
-case " $* " in *" --settings "*) exec /usr/bin/open -n "$SETTINGS" --args "$PREFS" ;; esac
-if [ ! -f "$ROM" ]; then
-  # First run (or the ROM moved): set things up, then start from the panel
-  exec /usr/bin/open -n "$SETTINGS" --args "$PREFS" --start "$APP"
-fi
-
-# Web proxy for old browsers (10.0.2.2:8765 inside the emulated Mac). It quits
-# when Midi Mac does: after exec, Midi Mac is its parent.
-if [ "$(sed -n 's/^webproxy //p' "$PREFS" | head -1)" != "false" ] && grep -q '^ether slirp' "$PREFS"; then
-  "$DIR/midimac-proxy" --port 8765 --watch-parent &
-fi
-
-exec "$DIR/BasiliskII" --config "$PREFS" "$@"
+case " $* " in *" --settings "*) exec /usr/bin/open "$LAUNCHER" ;; esac
+exec /usr/bin/open "$LAUNCHER" --args --auto
