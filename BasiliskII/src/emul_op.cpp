@@ -41,6 +41,7 @@
 #include "video.h"
 #include "scroll_wheel.h"
 #include "low_launch.h"
+#include "modern_look.h"
 #include "audio.h"
 #include "ether.h"
 #include "extfs.h"
@@ -96,6 +97,7 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			SCCReset();
 			VIAReset();
 			LowLaunchReset();
+			ModernLookReset();
 			DiskGuestReset();
 			ExtFSGuestReset();
 			CDROMRemount(); // for System 7.x
@@ -607,6 +609,14 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 
 		case M68K_EMUL_OP_BEIGEBOX_LAUNCHED:	// Beige Box: after _Launch
 			LowLaunchDone(r);
+			break;
+
+		case M68K_EMUL_OP_BEIGEBOX_WINDOW:	// Beige Box: before the window routine (OS X look)
+			ModernLookBefore(r);
+			break;
+
+		case M68K_EMUL_OP_BEIGEBOX_WINDOWED:	// Beige Box: after the window routine
+			ModernLookWindow(r);
 			break;
 
 		case M68K_EMUL_OP_IDLE_TIME:	// SynchIdleTime() patch

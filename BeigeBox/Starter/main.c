@@ -3,10 +3,14 @@
 //                               start automatically; hold Option to skip that)
 //   beigebox --machine <folder> start the machine in that folder (its prefs file
 //                               is <folder>/prefs)
+//   beigebox --machine <folder> --open <Volume:Folder:Program>
+//                               the same, and open a program in it. If the machine is
+//                               running already, the program opens there
 //   beigebox --config <prefs>   start Basilisk II with any prefs file
 //   beigebox --settings         open the launcher
 // Machines live in ~/Library/Application Support/Beige Box/Machines.
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
@@ -69,6 +73,35 @@ static void start_proxy(const char *dir, const char *prefs)
 	_exit(1);
 }
 
+static bool is_running(const char *prefs)
+{
+	setenv("LC_ALL", "en_US.UTF-8", 1);		// Or ps garbles names like Café
+	FILE *f = popen("/bin/ps -axww -o args=", "r");
+	if (!f) return false;
+	char line[4 * PATH_MAX], want[PATH_MAX + 64];
+	snprintf(want, sizeof(want), "/Contents/MacOS/BasiliskII --config %s", prefs);
+	bool found = false;
+	while (fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		const char *p = strstr(line, want);
+		if (p && (p[strlen(want)] == 0 || p[strlen(want)] == ' ')) found = true;
+	}
+	pclose(f);
+	return found;
+}
+
+// Ask a running machine to open a program (see listen_for_programs() in beigebox_ui.mm)
+static void send_open(const char *prefs, const char *program)
+{
+	CFStringRef object = CFStringCreateWithFileSystemRepresentation(NULL, prefs);
+	CFStringRef key = CFSTR("path"), value = CFStringCreateWithCString(NULL, program, kCFStringEncodingUTF8);
+	if (!object || !value) return;
+	CFDictionaryRef info = CFDictionaryCreate(NULL, (const void **)&key, (const void **)&value, 1,
+		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	CFNotificationCenterPostNotification(CFNotificationCenterGetDistributedCenter(),
+		CFSTR("io.github.brianpeat.beigebox.open"), object, info, true);
+}
+
 int main(int argc, char **argv)
 {
 	char path[PATH_MAX], real[PATH_MAX];
@@ -84,6 +117,14 @@ int main(int argc, char **argv)
 	if (argc >= 3 && strcmp(argv[1], "--machine") == 0 && argv[2][0]) {
 		char prefs[PATH_MAX];
 		snprintf(prefs, sizeof(prefs), "%s/prefs", argv[2]);
+		if (argc >= 5 && strcmp(argv[3], "--open") == 0) {
+			if (is_running(prefs)) {
+				send_open(prefs, argv[4]);
+				return 0;
+			}
+			setenv("BEIGEBOX_OPEN", argv[4], 1);
+			argv[3] = NULL;
+		}
 		start_proxy(dir, prefs);
 		argv[1] = "--config";
 		argv[2] = prefs;

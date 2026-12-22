@@ -152,6 +152,7 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
         let m = NSMenu()
         m.addItem(withTitle: "Copy to Mac…", action: #selector(copyToMac), keyEquivalent: "")
         m.addItem(withTitle: "Open on This Mac", action: #selector(openOnHost), keyEquivalent: "")
+        m.addItem(withTitle: "Make Mac App", action: #selector(makeMacApps), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Rename…", action: #selector(renameSelected), keyEquivalent: "")
         m.addItem(withTitle: "Delete", action: #selector(deleteSelected), keyEquivalent: "")
@@ -440,6 +441,24 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
         }
     }
 
+    // Apps for the Dock that open a program in the old Mac
+    @objc func makeMacApps() {
+        let nodes = topSelectedNodes().filter { $0.entry?.type == "APPL" }
+        let mine = volume.originalPath
+        guard !nodes.isEmpty, let m = Machine.all().first(where: { $0.prefs.values("disk").contains { ($0.hasPrefix("*") ? String($0.dropFirst()) : $0) == mine } }) else {
+            let a = NSAlert()
+            a.messageText = "This disk doesn\u{2019}t belong to a machine"
+            a.informativeText = "Add it to one in the launcher first."
+            a.beginSheetModal(for: window)
+            return
+        }
+        run("Making Mac apps…") {
+            var made: [URL] = []
+            for n in nodes { made.append(try makeMacApp(for: n.entry!, in: n.parentPath, on: self.volume, machine: m)) }
+            DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting(made) }
+        }
+    }
+
     func ask(_ title: String, _ label: String, _ value: String, _ ok: String) -> String? {
         let a = NSAlert()
         a.messageText = title
@@ -464,6 +483,7 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
         switch item.action {
         case #selector(copyToMac): return !busy && !selectedNodes().isEmpty
         case #selector(openOnHost): return !busy && selectedNodes().contains { !$0.isFolder }
+        case #selector(makeMacApps): return !busy && selectedNodes().contains { $0.entry?.type == "APPL" }
         case #selector(renameSelected): return !ro && !busy && selectedNodes().count == 1
         case #selector(deleteSelected): return !ro && !busy && !selectedNodes().isEmpty
         case #selector(newFolder): return !ro && !busy

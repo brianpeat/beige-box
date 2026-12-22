@@ -47,6 +47,7 @@ static int slot_rom_size = 0;
 
 // Beige Box: Mac addresses of the screen resizing routines
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
+uint32 SlotROMWindowProc = 0;
 uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0, SlotROMOpenDriveProc = 0, SlotROMFinderProc = 0;
 uint32 SlotROMLaunchDone = 0, SlotROMTempMaxMemProc = 0, SlotROMTempNewHandleProc = 0, SlotROMTempHandleProc = 0;
 
@@ -503,6 +504,23 @@ bool InstallSlotROM(void)
 	Word(0x301f);						// move.w (sp)+,d0
 	Word(0x4e75);						// rts
 
+	// Beige Box: around the window routine (see modern_look.cpp). Called by a jsr in its
+	// first 6 bytes; the original starts 12 bytes in
+	uint32 windowProc = p;
+	Word(0x205f);						// movea.l (sp)+,a0
+	Word(M68K_EMUL_OP_BEIGEBOX_WINDOW);
+	Word(0x42a7);						// clr.l -(sp)          result
+	Word(0x3f2f); Word(0x0012);			// move.w 18(sp),-(sp)  variant
+	Word(0x2f2f); Word(0x0010);			// move.l 16(sp),-(sp)  window
+	Word(0x3f2f); Word(0x0012);			// move.w 18(sp),-(sp)  message
+	Word(0x2f2f); Word(0x0010);			// move.l 16(sp),-(sp)  param
+	Word(0x4ea8); Word(0x0006);			// jsr 6(a0)
+	Word(0x2f5f); Word(0x0010);			// move.l (sp)+,16(sp)  result
+	Word(M68K_EMUL_OP_BEIGEBOX_WINDOWED);
+	Word(0x205f);						// movea.l (sp)+,a0     return address
+	Word(0x4fef); Word(0x000c);			// lea 12(sp),sp        drop the parameters
+	Word(0x4ed0);						// jmp (a0)
+
 	// Beige Box: bring the Finder to the front. a2 = cleared block with 0: process
 	// serial number, 8: ProcessInfoRec; returns d3 = OSErr
 	uint32 finderProc = p;
@@ -732,6 +750,7 @@ bool InstallSlotROM(void)
 	SlotROMCopyDeskProc = ROMBaseMac + ROMSize - slot_rom_size + copyDeskProc;
 	SlotROMSetDeskProc = ROMBaseMac + ROMSize - slot_rom_size + setDeskProc;
 	SlotROMAlertVolumeProc = ROMBaseMac + ROMSize - slot_rom_size + alertVolumeProc;
+	SlotROMWindowProc = ROMBaseMac + ROMSize - slot_rom_size + windowProc;
 	SlotROMTrackControl = ROMBaseMac + ROMSize - slot_rom_size + trackControl;
 	SlotROMGetMouse = ROMBaseMac + ROMSize - slot_rom_size + getMouse;
 	SlotROMOpenDriveProc = ROMBaseMac + ROMSize - slot_rom_size + openDriveProc;

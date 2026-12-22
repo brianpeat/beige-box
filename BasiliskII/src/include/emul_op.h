@@ -96,6 +96,8 @@ enum {
 	M68K_EMUL_OP_BEIGEBOX_MOUSE,	// Beige Box: GetMouse() (scrolling)
 	M68K_EMUL_OP_BEIGEBOX_LAUNCH,	// Beige Box: _Launch (old programs below 16 MB)
 	M68K_EMUL_OP_BEIGEBOX_LAUNCHED,	// Beige Box: after _Launch
+	M68K_EMUL_OP_BEIGEBOX_WINDOW,	// Beige Box: before the window routine
+	M68K_EMUL_OP_BEIGEBOX_WINDOWED,	// Beige Box: after it
 	M68K_EMUL_OP_MAX				// highest number
 };
 

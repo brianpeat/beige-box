@@ -2481,6 +2481,7 @@ void VideoInterrupt(void)
 #ifdef BEIGEBOX_RESIZE
 	check_window_resize();
 	coherence_tick();
+	BeigeBoxLookTick(coherence_state == COHERENCE_ON);
 	VideoResizeTick();
 #endif
 

@@ -214,6 +214,16 @@ using a disk, the browser shows a read-only copy of it as it was when you opened
 it; shut that machine down to make changes. Mac OS Extended (HFS+) disks aren't
 supported. The browser uses hfsutils by Robert Leslie (GPL).
 
+### Mac apps for old programs
+
+Right-click a program in the disk browser and choose **Make Mac App**. It puts an app with
+the old program's icon in the Applications folder of your home folder, which you can keep in
+the Dock. Opening it starts the machine if it isn't running, and opens the program there.
+
+The app only holds the icon and the program's place on the disk. If you move or rename the
+program, the disk or the machine, make a new one. The program opens through the old Mac's
+Finder, so this needs System 7 or later.
+
 ### The title bar and the Disks menu
 
 The emulator window has three buttons at the right of its title bar, also in the
@@ -359,7 +369,20 @@ connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
 
 ### A modern look (optional)
 
-Kaleidoscope 2.3.1 is a shareware control panel that redraws the windows, menus and
+**View > OS X Windows** gives the old Mac's windows round red and green buttons at the
+left, a light title bar and rounded corners. Choose **Only in Coherence** to keep the
+original look in the normal window, or **Always**. It's off at first, needs nothing
+installed on the old Mac, and switches at once with windows open. The green button
+zooms the window; a window only gets the buttons it had before.
+
+It covers windows with a normal title bar. Dialogs, small tool windows, buttons, scroll
+bars and menus still have the original look. Beige Box draws the title bars in place of the
+system's own window code (WDEF 0), which still does everything else, so programs notice
+nothing. Programs with their own window code are left alone, and so are windows that
+a theme program like Kaleidoscope draws. Tested in 7.6.1 with the Finder, SimpleText and
+Deluxe Music 2.5.
+
+**Kaleidoscope** goes further. Kaleidoscope 2.3.1 is a shareware control panel that redraws the windows, menus and
 buttons of the old Mac with themes. It isn't included here, but a theme for it is:
 `BeigeBox/Theme/Beige Box Modern.bin`, with round red, yellow and green buttons at the
 left of the title bar, rounded corners, light gray windows and blue highlights.

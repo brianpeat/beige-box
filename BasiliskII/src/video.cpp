@@ -37,6 +37,7 @@
 #include "prefs.h"
 #include "scroll_wheel.h"
 #include "low_launch.h"
+#include "modern_look.h"
 #include "extfs.h"
 #include "guest_drives.h"
 #include "slot_rom.h"
@@ -1090,7 +1091,7 @@ void VideoResizeTick(void)
 	LowLaunchTick();
 	GuestDriveOpenTick();
 	ExtFSTick();
-	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending() && !ScrollPending() && !GuestDriveOpenPending()) || SlotROMResizeFilter == 0)
+	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending() && !ScrollPending() && !GuestDriveOpenPending() && !ModernLookPending()) || SlotROMResizeFilter == 0)
 		return;
 	if (resize_installed && ++resize_quiet_ticks < 120)
 		return;
@@ -1136,6 +1137,7 @@ void VideoGNEFilter(M68kRegisters *r)
 	ScrollGNEFilter(r);
 	GuestDriveOpenFilter(r);
 	LowLaunchGNEFilter();
+	ModernLookGNEFilter(r);
 	resize_busy = false;
 
 	uint32 id = resize_pending_id;

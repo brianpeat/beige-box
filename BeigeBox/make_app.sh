@@ -25,7 +25,7 @@ swift_build() {
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BasiliskII"
-clang -Os -Wall $CFLAGS_ARCH -o "$APP/Contents/MacOS/beigebox" "$ROOT/BeigeBox/Starter/main.c"
+clang -Os -Wall $CFLAGS_ARCH -o "$APP/Contents/MacOS/beigebox" "$ROOT/BeigeBox/Starter/main.c" -framework CoreFoundation
 cp "$ROOT/BeigeBox/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/BeigeBox/prefs.template" "$APP/Contents/Resources/prefs.template"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$APP/Contents/Resources/BasiliskII.icns"

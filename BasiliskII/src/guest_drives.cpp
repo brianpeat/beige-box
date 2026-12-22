@@ -319,9 +319,12 @@ static void find_icons(const guest_screen &s, bool search)
 static const uint32 CurApName = 0x910;
 static const uint32 FinderName = 0x2e0;
 static const int OPEN_TIMEOUT = 5 * 60;			// Ticks to wait for the Finder
+static const int OPEN_FILE_TIMEOUT = 5 * 60 * 60;	// The same, if the old Mac may still be starting up
+static const int FINDER_RETRY = 2 * 60;
 
 static std::mutex open_lock;
 static guest_drive open_drive;					// The one to open
+static vector<string> open_path;				// Or this file: volume, folders, name (MacRoman)
 static int open_ticks = 0;						// Time left (0 = nothing to open)
 static bool finder_called = false;				// We've brought the Finder forward for it
 
@@ -329,7 +332,18 @@ void GuestDriveOpen(const guest_drive &drive)
 {
 	std::lock_guard<std::mutex> lock(open_lock);
 	open_drive = drive;
+	open_path.clear();
 	open_ticks = OPEN_TIMEOUT;
+	finder_called = false;
+}
+
+void GuestFileOpen(const vector<string> &path)
+{
+	if (path.size() < 2)
+		return;
+	std::lock_guard<std::mutex> lock(open_lock);
+	open_path = path;
+	open_ticks = OPEN_FILE_TIMEOUT;
 	finder_called = false;
 }
 
@@ -344,6 +358,8 @@ void GuestDriveOpenTick(void)
 	std::lock_guard<std::mutex> lock(open_lock);
 	if (open_ticks > 0)
 		open_ticks--;
+	if (!open_path.empty() && open_ticks % FINDER_RETRY == 0)
+		finder_called = false;		// The Finder may not have been running yet
 }
 
 static bool same_name(uint32 a, uint32 b)		// Pascal strings
@@ -355,15 +371,60 @@ static bool same_name(uint32 a, uint32 b)		// Pascal strings
 	return length > 0;
 }
 
+static void write_name(uint32 p, const string &name, size_t most)
+{
+	const size_t length = std::min(name.size(), most);
+	WriteMacInt8(p, length);
+	for (size_t i = 0; i < length; i++)
+		WriteMacInt8(p + 1 + i, name[i]);
+}
+
+// Find a file's folder: its volume and directory ID (0 = no such file). pb is room for a
+// parameter block and a name
+static uint32 find_folder(const vector<string> &path, uint32 pb, int16 &volume)
+{
+	uint32 vcb = read_pointer(VCBQHdr + qHead);
+	for (int i = 0; vcb && i < MAX_VOLUMES; i++, vcb = read_pointer(vcb + qLink)) {
+		const string &name = path[0];
+		if (ReadMacInt8(vcb + vcbVN) == name.size()
+		 && std::equal(name.begin(), name.end(), (const char *)Mac2HostAddr(vcb + vcbVN + 1)))
+			break;
+	}
+	if (vcb == 0)
+		return 0;
+	volume = (int16)ReadMacInt16(vcb + vcbVRefNum);
+	const uint32 name = pb + 108;
+	uint32 folder = 2, inside = 2;				// The volume's own directory
+	for (size_t i = 1; i < path.size(); i++) {
+		folder = inside;
+		Mac_memset(pb, 0, 108);
+		write_name(name, path[i], 31);
+		WriteMacInt32(pb + 18, name);			// ioNamePtr
+		WriteMacInt16(pb + 22, volume);			// ioVRefNum
+		WriteMacInt32(pb + 48, folder);			// ioDirID
+		M68kRegisters q;
+		memset(&q, 0, sizeof(q));
+		q.a[0] = pb;
+		q.d[0] = 9;
+		Execute68kTrap(0xa260, &q);				// PBGetCatInfoSync()
+		if ((int16)q.d[0] != 0)
+			return 0;
+		inside = ReadMacInt32(pb + 48);
+	}
+	return folder;
+}
+
 void GuestDriveOpenFilter(const M68kRegisters *r)
 {
 	if (!GuestDriveOpenPending())
 		return;
 	const bool in_finder = same_name(FinderName, CurApName);
 	guest_drive d;
+	vector<string> path;
 	{
 		std::lock_guard<std::mutex> lock(open_lock);
 		d = open_drive;
+		path = open_path;
 		if (in_finder)
 			open_ticks = 0;
 		else if (finder_called)
@@ -373,7 +434,7 @@ void GuestDriveOpenFilter(const M68kRegisters *r)
 
 	// Room for what SlotROMFinderProc and SlotROMOpenDriveProc need (see there)
 	M68kRegisters q;
-	q.d[0] = 110;
+	q.d[0] = 110 + 108 + 64;
 	Execute68kTrap(0xa31e, &q);					// NewPtrClear()
 	const uint32 block = q.a[0];
 	if (block == 0)
@@ -386,19 +447,27 @@ void GuestDriveOpenFilter(const M68kRegisters *r)
 		Execute68kTrap(0xa01f, &q);				// DisposePtr()
 		return;
 	}
-	WriteMacInt16(block, d.volume);				// FSSpec of the volume: vRefNum, parID, name
-	WriteMacInt32(block + 2, 1);				// fsRtParID
-	const int length = std::min((int)d.name.size(), 27);
-	WriteMacInt8(block + 6, length);
-	for (int i = 0; i < length; i++)
-		WriteMacInt8(block + 7 + i, d.name[i]);
+	uint32 folder = 1;							// fsRtParID, where volumes are
+	if (!path.empty()) {
+		folder = find_folder(path, block + 110, d.volume);
+		d.name = path.back();
+		if (folder == 0) {
+			GuestFileNotFound(d.name);
+			q.a[0] = block;
+			Execute68kTrap(0xa01f, &q);			// DisposePtr()
+			return;
+		}
+	}
+	WriteMacInt16(block, d.volume);				// FSSpec: vRefNum, parID, name
+	WriteMacInt32(block + 2, folder);
+	write_name(block + 6, d.name, 31);
 	WriteMacInt32(block + 94, 0x4d414353);		// 'MACS', the Finder
 
 	q = *r;
 	q.a[2] = block;
 	Execute68k(SlotROMOpenDriveProc, &q);
 	if ((int16)q.d[3] != 0)
-		printf("Beige Box: the old Mac's Finder could not open a drive (%04x)\n", q.d[3] & 0xffff);
+		printf("Beige Box: the old Mac's Finder could not open it (%04x)\n", q.d[3] & 0xffff);
 
 	q.a[0] = block;
 	Execute68kTrap(0xa01f, &q);					// DisposePtr()

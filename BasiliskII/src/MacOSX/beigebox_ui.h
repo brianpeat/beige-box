@@ -37,5 +37,6 @@ extern std::string BeigeBoxSoundOutput(void);
 // In video_sdl2.cpp
 extern void VideoToggleCoherence(void);
 extern bool VideoCoherenceWanted(void);
+extern void BeigeBoxLookTick(bool coherence);		// Should the old Mac's windows look like OS X?
 
 #endif

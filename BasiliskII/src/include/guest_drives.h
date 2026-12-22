@@ -48,6 +48,10 @@ extern int GuestDrivesChanges(void);
 // happens the next time the Finder asks for an event (GuestDriveOpenFilter, called
 // by our GetNextEvent filter).
 extern void GuestDriveOpen(const guest_drive &drive);
+// The same for a file or program: volume, folders and name (MacRoman). It waits for the
+// Finder if the old Mac is still starting up.
+extern void GuestFileOpen(const std::vector<std::string> &path);
+extern void GuestFileNotFound(const std::string &name);		// Provided by the host's side
 extern bool GuestDriveOpenPending(void);
 extern void GuestDriveOpenTick(void);			// 60 times a second
 extern void GuestDriveOpenFilter(const M68kRegisters *r);

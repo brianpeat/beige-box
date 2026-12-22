@@ -27,12 +27,15 @@
 #include <sys/xattr.h>
 #include <initializer_list>
 #include <string>
+#include <vector>
 
 #include "sysdeps.h"
 #include "disk.h"
 #include "extfs.h"
+#include "guest_drives.h"
 #include "beigebox_ui.h"
 #include "drive_icons.h"
+#include "modern_look.h"
 
 static NSString *prefs_file = nil;
 static NSWindow *emulator_window = nil;
@@ -342,6 +345,27 @@ void BeigeBoxHandleDrop(const char *cpath)
 
 
 /*
+ *  The old Mac's windows in the style of OS X
+ */
+
+enum { LOOK_OFF, LOOK_COHERENCE, LOOK_ALWAYS };
+
+static NSInteger window_look(void)
+{
+	return [[NSUserDefaults standardUserDefaults] integerForKey:@"WindowLook"];
+}
+
+// Called 60 times a second
+void BeigeBoxLookTick(bool coherence)
+{
+	@autoreleasepool {
+		const NSInteger look = window_look();
+		ModernLookSet(look == LOOK_ALWAYS || (look == LOOK_COHERENCE && coherence));
+	}
+}
+
+
+/*
  *  Menu and button actions
  */
 
@@ -352,6 +376,7 @@ void BeigeBoxHandleDrop(const char *cpath)
 - (void)openShared:(id)sender;
 - (void)toggleCoherence:(id)sender;
 - (void)toggleDriveIcons:(id)sender;
+- (void)chooseLook:(NSMenuItem *)sender;
 @end
 
 @implementation BeigeBoxActions
@@ -426,8 +451,15 @@ void BeigeBoxHandleDrop(const char *cpath)
 	DriveIconsSetEnabled(!DriveIconsEnabled());
 }
 
+- (void)chooseLook:(NSMenuItem *)sender
+{
+	[[NSUserDefaults standardUserDefaults] setInteger:sender.tag forKey:@"WindowLook"];
+}
+
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+	if (item.action == @selector(chooseLook:))
+		item.state = item.tag == window_look() ? NSControlStateValueOn : NSControlStateValueOff;
 	if (item.action == @selector(toggleDriveIcons:))
 		item.state = DriveIconsEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
 	if (item.action == @selector(toggleCoherence:))
@@ -510,6 +542,49 @@ static NSMenuItem *add_item(NSMenu *menu, NSString *title, SEL action, NSString 
 	return i;
 }
 
+/*
+ *  Opening the old Mac's programs from the host (see BeigeBox/Launcher/MacApp.swift)
+ */
+
+static NSString *const OPEN_NOTIFICATION = @"io.github.brianpeat.beigebox.open";
+
+// path is "Volume:Folder:Program"
+static void open_program(NSString *path)
+{
+	std::vector<std::string> parts;
+	for (NSString *part in [path componentsSeparatedByString:@":"]) {
+		NSData *d = [part dataUsingEncoding:NSMacOSRomanStringEncoding allowLossyConversion:NO];
+		if (d.length == 0)
+			return;
+		parts.push_back(std::string((const char *)d.bytes, d.length));
+	}
+	GuestFileOpen(parts);
+}
+
+void GuestFileNotFound(const std::string &name)
+{
+	NSString *n = [[[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSMacOSRomanStringEncoding] autorelease];
+	show_alert([NSString stringWithFormat:@"Could not find %@", n],
+		@"It may have been moved or renamed, or its disk isn\u2019t mounted. Make a new Mac app for it in the disk browser.");
+}
+
+static void listen_for_programs(void)
+{
+	// Started by such an app?
+	const char *first = getenv("BEIGEBOX_OPEN");
+	if (first && *first)
+		open_program([NSString stringWithUTF8String:first]);
+	// Already running: the starter tells us
+	[[NSDistributedNotificationCenter defaultCenter] addObserverForName:OPEN_NOTIFICATION object:prefs_file queue:nil
+		usingBlock:^(NSNotification *note) {
+			NSString *path = note.userInfo[@"path"];
+			if ([path isKindOfClass:[NSString class]]) {
+				BeigeBoxBringForward();
+				open_program(path);
+			}
+		}];
+}
+
 void BeigeBoxInstallMenu(const char *prefs_path)
 {
 	@autoreleasepool {
@@ -518,6 +593,7 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 		if (prefs_path && *prefs_path)
 			prefs_file = [[NSString alloc] initWithUTF8String:prefs_path];
 		DiskSetInsertFailedCallback(insert_failed);
+		listen_for_programs();
 		watch_shared_folder();
 
 		NSMenu *main_menu = [NSApp mainMenu];
@@ -564,6 +640,14 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
 			add_item(view, @"Coherence", @selector(toggleCoherence:), @"");
 			add_item(view, @"Drive Icons on the Desktop in Coherence", @selector(toggleDriveIcons:), @"");
+			[view addItem:[NSMenuItem separatorItem]];
+			NSMenu *look = [[NSMenu alloc] initWithTitle:@"OS X Windows"];
+			add_item(look, @"Off", @selector(chooseLook:), @"").tag = LOOK_OFF;
+			add_item(look, @"Only in Coherence", @selector(chooseLook:), @"").tag = LOOK_COHERENCE;
+			add_item(look, @"Always", @selector(chooseLook:), @"").tag = LOOK_ALWAYS;
+			NSMenuItem *look_item = [[NSMenuItem alloc] initWithTitle:@"OS X Windows" action:nil keyEquivalent:@""];
+			look_item.submenu = look;
+			[view addItem:look_item];
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];

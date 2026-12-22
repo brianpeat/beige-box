@@ -29,6 +29,7 @@
 #include "audio.h"
 #include "audio_defs.h"
 #include "rsrc_patches.h"
+#include "modern_look.h"
 
 #if ENABLE_MON
 #include "mon.h"
@@ -87,6 +88,7 @@ void CheckLoad(uint32 type, int16 id, uint8 *p, uint32 size)
 {
 	uint16 *p16;
 	uint32 base;
+	ModernLookResource(type, id, p, size);
 	D(bug("vCheckLoad %c%c%c%c (%08x) ID %d, data %p, size %d\n", (char)(type >> 24), (char)((type >> 16) & 0xff), (char )((type >> 8) & 0xff), (char )(type & 0xff), type, id, p, size));
 	
 	if (type == FOURCC('b','o','o','t') && id == 3) {
