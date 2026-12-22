@@ -1,10 +1,10 @@
-// Midi Mac Launcher: the window that opens with Midi Mac. Shows your machines;
+// Beige Box Launcher: the window that opens with Beige Box. Shows your machines;
 // start one, change its settings, make a new one, or browse disk images.
 //
-// Usage: "Midi Mac Launcher"                    show the launcher
-//        "Midi Mac Launcher" --auto             start the auto-start machine if
+// Usage: "Beige Box Launcher"                    show the launcher
+//        "Beige Box Launcher" --auto             start the auto-start machine if
 //                                               there is one (hold Option to skip)
-//        "Midi Mac Launcher" <prefs> [--running] [--start <app>]
+//        "Beige Box Launcher" <prefs> [--running] [--start <app>]
 //                                               edit one prefs file, then quit
 
 import AppKit
@@ -145,11 +145,11 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     }
 
     func build() {
-        window.title = "Midi Mac"
+        window.title = "Beige Box"
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 360)
-        window.setFrameAutosaveName("Midi Mac Launcher")
+        window.setFrameAutosaveName("Beige Box Launcher")
 
         grid.orientation = .vertical
         grid.alignment = .leading
@@ -187,7 +187,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         startButton.keyEquivalent = "\r"
         autoPopup.target = self
         autoPopup.action = #selector(autoChanged)
-        let autoLabel = NSTextField(labelWithString: "When Midi Mac opens:")
+        let autoLabel = NSTextField(labelWithString: "When Beige Box opens:")
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bottom = NSStackView(views: [autoLabel, autoPopup, spacer, disksButton, settingsButton, startButton])
@@ -234,7 +234,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
                 t.selected = m.name == selectedName
             }
         }
-        // When Midi Mac opens
+        // When Beige Box opens
         let settings = LauncherSettings.load()
         autoPopup.removeAllItems()
         autoPopup.addItem(withTitle: "Show this window")
@@ -247,7 +247,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         hint.stringValue = machines.isEmpty
             ? "To get started, click New Machine. You'll need a Mac ROM file (a Quadra 650 ROM is recommended) and a disk image with System 7 installed."
             : (settings.autoStart != nil
-                ? "Hold Option while opening Midi Mac to see this window instead of starting \(settings.autoStart!)."
+                ? "Hold Option while opening Beige Box to see this window instead of starting \(settings.autoStart!)."
                 : "Double-click a Mac to start it. Each Mac is its own set of settings and disks.")
         updateButtons()
     }
@@ -593,10 +593,10 @@ func buildMenus(launcher: LauncherController?) {
     let appItem = NSMenuItem()
     menu.addItem(appItem)
     let appMenu = NSMenu()
-    appMenu.addItem(withTitle: "About Midi Mac", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    appMenu.addItem(withTitle: "About Beige Box", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "Hide Midi Mac", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-    appMenu.addItem(withTitle: "Quit Midi Mac Launcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appMenu.addItem(withTitle: "Hide Beige Box", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(withTitle: "Quit Beige Box Launcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
 
     if let l = launcher {
@@ -638,7 +638,7 @@ func buildMenus(launcher: LauncherController?) {
     windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     if let l = launcher {
         windowMenu.addItem(.separator())
-        windowMenu.addItem(withTitle: "Midi Mac Launcher", action: #selector(LauncherController.showWindow), keyEquivalent: "0").target = l
+        windowMenu.addItem(withTitle: "Beige Box Launcher", action: #selector(LauncherController.showWindow), keyEquivalent: "0").target = l
     }
     windowItem.submenu = windowMenu
     NSApp.windowsMenu = windowMenu
@@ -654,7 +654,7 @@ app.delegate = delegate
 app.setActivationPolicy(.regular)
 
 if args.count >= 2, !args[1].hasPrefix("-") {
-    // Edit one prefs file (from a running Midi Mac's Settings… or first-run setup)
+    // Edit one prefs file (from a running Beige Box's Settings… or first-run setup)
     var startApp: String? = nil
     if let i = args.firstIndex(of: "--start"), i + 1 < args.count { startApp = args[i + 1] }
     buildMenus(launcher: nil)
@@ -681,7 +681,7 @@ if args.count >= 2, !args[1].hasPrefix("-") {
     let launcher = LauncherController()
     delegate.launcher = launcher
     buildMenus(launcher: launcher)
-    if UserDefaults.standard.string(forKey: "NSWindow Frame Midi Mac Launcher") == nil { launcher.window.center() }
+    if UserDefaults.standard.string(forKey: "NSWindow Frame Beige Box Launcher") == nil { launcher.window.center() }
     launcher.window.makeKeyAndOrderFront(nil)
 }
 app.activate(ignoringOtherApps: true)

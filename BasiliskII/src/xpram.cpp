@@ -48,7 +48,7 @@ void XPRAMInit(const char *vmdir)
 	LoadXPRAM(vmdir);
 
 #if defined(__APPLE__)
-	// Midi Mac: give the old Mac this Mac's time zone (the Map and Date & Time
+	// Beige Box: give the old Mac this Mac's time zone (the Map and Date & Time
 	// control panels' location). The clock itself already follows local time.
 	// XPRAM 0xec: daylight saving flag (bit 7), then the offset from GMT in
 	// seconds as a signed 24-bit number. Latitude and longitude are kept.

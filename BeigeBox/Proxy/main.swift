@@ -1,4 +1,4 @@
-// midimac-proxy: a web proxy that lets classic Mac browsers (Netscape, iCab,
+// beigebox-proxy: a web proxy that lets classic Mac browsers (Netscape, iCab,
 // Cyberdog, MacWeb) use today's web.
 //
 // The old browser talks plain HTTP/1.0 to this proxy. The proxy fetches the page
@@ -9,13 +9,13 @@
 // Downloads (StuffIt archives, disk images, ...) pass through unchanged.
 //
 // Inside Basilisk II with slirp networking the host is 10.0.2.2, so the old Mac's
-// browser uses proxy 10.0.2.2, port 8765. http://midimac/ is a start page.
+// browser uses proxy 10.0.2.2, port 8765. http://beigebox/ is a start page.
 //
 // The HTML simplification rules and character table follow Macproxy Classic
 // (https://github.com/rdmark/macproxy_classic, BSD 3-Clause License,
 // Copyright (c) Tyler Hicks-Wright and contributors).
 //
-// Usage: midimac-proxy [--port 8765] [--watch-parent]
+// Usage: beigebox-proxy [--port 8765] [--watch-parent]
 
 import AppKit
 import Foundation
@@ -45,7 +45,7 @@ do {
 }
 
 func log(_ s: String) {
-	if verbose { FileHandle.standardError.write(("midimac-proxy: " + s + "\n").data(using: .utf8)!) }
+	if verbose { FileHandle.standardError.write(("beigebox-proxy: " + s + "\n").data(using: .utf8)!) }
 }
 
 // MARK: - Sockets
@@ -378,15 +378,15 @@ func convertImage(_ data: Data, mime: String) -> Data? {
 // MARK: - Start page
 
 let startPage = """
-<html><head><title>Midi Mac Start Page</title></head>
+<html><head><title>Beige Box Start Page</title></head>
 <body bgcolor="#ffffff">
 <center>
-<h1>Midi Mac</h1>
+<h1>Beige Box</h1>
 <p>Today's web, simplified for your classic Mac.</p>
 <form action="http://lite.duckduckgo.com/lite/" method="get">
 <b>Search:</b> <input type="text" name="q" size="40"> <input type="submit" value="Search">
 </form>
-<form action="http://midimac/go" method="get">
+<form action="http://beigebox/go" method="get">
 <b>Go to:</b> <input type="text" name="url" size="40"> <input type="submit" value="Go">
 </form>
 </center>
@@ -412,17 +412,17 @@ let startPage = """
 </ul>
 </td></tr></table>
 <hr>
-<p><font size="2">Type addresses with <b>http://</b>, even for secure sites: Midi Mac
+<p><font size="2">Type addresses with <b>http://</b>, even for secure sites: Beige Box
 fetches the secure version for you. Pages that need JavaScript to show anything
 won't work. Downloads such as StuffIt archives pass through unchanged.</font></p>
 </body></html>
 """
 
 let setupPage = """
-<html><head><title>Midi Mac Web Proxy</title></head><body>
-<h1>Midi Mac Web Proxy</h1>
-<p>To browse through Midi Mac, set your browser's HTTP proxy to
-<b>10.0.2.2</b>, port <b>\(port)</b>. Then open <b>http://midimac/</b> for the start page.</p>
+<html><head><title>Beige Box Web Proxy</title></head><body>
+<h1>Beige Box Web Proxy</h1>
+<p>To browse through Beige Box, set your browser's HTTP proxy to
+<b>10.0.2.2</b>, port <b>\(port)</b>. Then open <b>http://beigebox/</b> for the start page.</p>
 <p>Or use the automatic proxy configuration script <b>http://10.0.2.2:\(port)/proxy.pac</b>
 (iCab: Edit, Preferences, Network, Identity / Proxies).</p>
 <p>In Netscape: Options, Network Preferences, Proxies, Manual Proxy Configuration.</p>
@@ -559,9 +559,9 @@ func fetch(_ url: URL, _ req: ClientRequest, fd: Int32, requestedURL: String) ->
 func errorPage(_ url: String, _ message: String) -> String {
 	"""
 	<html><head><title>Can't open page</title></head><body>
-	<h2>Midi Mac couldn't open this page</h2>
+	<h2>Beige Box couldn't open this page</h2>
 	<p><b>\(url)</b></p><p>\(message)</p>
-	<p><a href="http://midimac/">Midi Mac start page</a></p></body></html>
+	<p><a href="http://beigebox/">Beige Box start page</a></p></body></html>
 	"""
 }
 
@@ -647,7 +647,7 @@ func handle(_ fd: Int32) {
 
 	if req.method == "CONNECT" {
 		sendPage(fd, 501, errorPage(req.target, "Your browser asked for a secure connection, which it can't make "
-			+ "with today's sites. Type the address with <b>http://</b> instead: Midi Mac fetches the secure version for you."))
+			+ "with today's sites. Type the address with <b>http://</b> instead: Beige Box fetches the secure version for you."))
 		return
 	}
 	if req.target.hasPrefix("/") {
@@ -662,7 +662,8 @@ func handle(_ fd: Int32) {
 		sendPage(fd, 400, errorPage(req.target, "The address is not valid."))
 		return
 	}
-	if host == "midimac" || host == "start" || host == "midimac.local" {
+	if host == "beigebox" || host == "start" || host == "beigebox.local"
+		|| host == "midimac" || host == "midimac.local" {	// its old name, for saved bookmarks
 		var path = url.path.isEmpty ? "/" : url.path
 		if let q = url.query { path += "?" + q }
 		handleLocal(fd, req, path: path, viaProxy: true)
@@ -688,13 +689,13 @@ let bound = withUnsafePointer(to: &addr) {
 	$0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
 }
 guard bound == 0, listen(listener, 64) == 0 else {
-	FileHandle.standardError.write("midimac-proxy: port \(port) is in use; the web proxy is not running\n".data(using: .utf8)!)
+	FileHandle.standardError.write("beigebox-proxy: port \(port) is in use; the web proxy is not running\n".data(using: .utf8)!)
 	exit(0)
 }
 log("listening on 127.0.0.1:\(port)")
 
 if watchParent {
-	// Quit when Midi Mac quits
+	// Quit when Beige Box quits
 	let parent = getppid()
 	Thread.detachNewThread {
 		while true {

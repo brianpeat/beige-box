@@ -572,7 +572,7 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			r->d[0] = DebugUtil(r->d[0]);
 			break;
 
-		case M68K_EMUL_OP_MIDIMAC_GNE:	// Midi Mac: GetNextEvent filter (screen resizing)
+		case M68K_EMUL_OP_BEIGEBOX_GNE:	// Beige Box: GetNextEvent filter (screen resizing)
 			VideoGNEFilter(r);
 			break;
 

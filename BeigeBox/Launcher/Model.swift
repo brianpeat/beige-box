@@ -1,6 +1,6 @@
-// Midi Mac Launcher: machines, prefs files and app paths.
+// Beige Box Launcher: machines, prefs files and app paths.
 //
-// Each machine is a folder in ~/Library/Application Support/Midi Mac/Machines,
+// Each machine is a folder in ~/Library/Application Support/Beige Box/Machines,
 // named after the machine, holding a Basilisk II prefs file called "prefs".
 
 import AppKit
@@ -56,20 +56,53 @@ struct Disk { var path: String; var readOnly: Bool }
 // MARK: - Paths
 
 enum Paths {
-    static let support = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Midi Mac")
+    static let support = supportFolder()
+
+    // Beige Box was called Midi Mac until December 2026. The first time it runs, take
+    // over the old folder (machines, PRAM, settings) and the saved window positions.
+    private static func supportFolder() -> String {
+        let fm = FileManager.default
+        let base = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support") as NSString
+        let new = base.appendingPathComponent("Beige Box"), old = base.appendingPathComponent("Midi Mac")
+        guard !fm.fileExists(atPath: new), fm.fileExists(atPath: old) else { return new }
+        // Not under a running machine, which still saves to the old folder; next time
+        if Machine.runningProcesses().keys.contains(where: { $0.hasPrefix(old + "/") }) { return old }
+        guard (try? fm.moveItem(atPath: old, toPath: new)) != nil else { return old }
+
+        let machines = new + "/Machines"
+        let prefs = ((try? fm.contentsOfDirectory(atPath: machines)) ?? []).map { "\(machines)/\($0)/prefs" } + [new + "/prefs"]
+        for p in prefs {
+            guard let s = try? String(contentsOfFile: p, encoding: .utf8), s.contains(old + "/") else { continue }
+            try? s.replacingOccurrences(of: old + "/", with: new + "/").write(toFile: p, atomically: true, encoding: .utf8)
+        }
+        let defaults = UserDefaults.standard
+        for suffix in ["", ".launcher"] {
+            let from = "io.github.brianpeat.midimac" + suffix, to = "io.github.brianpeat.beigebox" + suffix
+            guard let d = defaults.persistentDomain(forName: from) else { continue }
+            var out = defaults.persistentDomain(forName: to) ?? [:]
+            for (k, v) in d {
+                let key = k.replacingOccurrences(of: old + "/", with: new + "/")
+                    .replacingOccurrences(of: "Midi Mac Launcher", with: "Beige Box Launcher")
+                if out[key] == nil { out[key] = v }
+            }
+            defaults.setPersistentDomain(out, forName: to)
+        }
+        return new
+    }
+
     static let machines = (support as NSString).appendingPathComponent("Machines")
     static let oldPrefs = (support as NSString).appendingPathComponent("prefs")
     static let launcherSettings = (support as NSString).appendingPathComponent("Launcher.json")
 
-    // This app lives in Midi Mac.app/Contents/Resources
-    static var midiMacApp: String? {
+    // This app lives in Beige Box.app/Contents/Resources
+    static var beigeBoxApp: String? {
         let p = ((((Bundle.main.bundlePath as NSString).deletingLastPathComponent as NSString)
             .deletingLastPathComponent as NSString).deletingLastPathComponent)
         return p.hasSuffix(".app") ? p : nil
     }
 
     static var prefsTemplate: String? {
-        guard let app = midiMacApp else { return nil }
+        guard let app = beigeBoxApp else { return nil }
         return (app as NSString).appendingPathComponent("Contents/Resources/prefs.template")
     }
 
@@ -87,7 +120,7 @@ enum Paths {
 // MARK: - Launcher settings
 
 struct LauncherSettings: Codable {
-    var autoStart: String? = nil   // Machine to start when Midi Mac opens; nil shows the launcher
+    var autoStart: String? = nil   // Machine to start when Beige Box opens; nil shows the launcher
 
     static func load() -> LauncherSettings {
         guard let d = FileManager.default.contents(atPath: Paths.launcherSettings),
@@ -176,7 +209,7 @@ struct Machine {
         } catch {}
     }
 
-    // Is a Midi Mac emulator running with this prefs file? Returns its process id.
+    // Is a Beige Box emulator running with this prefs file? Returns its process id.
     static func runningProcesses() -> [String: pid_t] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -200,9 +233,9 @@ struct Machine {
         return out
     }
 
-    // Start this machine in a new Midi Mac process
+    // Start this machine in a new Beige Box process
     func start(completion: ((Error?) -> Void)? = nil) {
-        guard let app = Paths.midiMacApp else { completion?(nil); return }
+        guard let app = Paths.beigeBoxApp else { completion?(nil); return }
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.arguments = ["--machine", folder]

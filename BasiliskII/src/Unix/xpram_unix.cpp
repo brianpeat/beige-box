@@ -114,7 +114,7 @@ void LoadXPRAM(const char *vmdir)
 		snprintf(xpram_path, sizeof(xpram_path), "%s/xpram", vmdir);
 #endif
 	} else {
-		// Midi Mac: each prefs file given with --config (each machine) keeps its
+		// Beige Box: each prefs file given with --config (each machine) keeps its
 		// own PRAM next to it
 		extern std::string UserPrefsPath;	// from prefs_unix.cpp
 		size_t slash = UserPrefsPath.rfind('/');

@@ -1,13 +1,13 @@
 /*
- *  midimac_ui.mm - Midi Mac's macOS integration (menus, title bar buttons,
+ *  beigebox_ui.mm - Beige Box's macOS integration (menus, title bar buttons,
  *                  drag and drop, disk image mounting, shared folder watching)
  *
- *  Midi Mac (Basilisk II) is free software; you can redistribute it and/or modify
+ *  Beige Box (Basilisk II) is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
  *  the Free Software Foundation; either version 2 of the License, or
  *  (at your option) any later version.
  *
- *  - "Settings..." opens Midi Mac Launcher.app (in the bundle's Resources) on the
+ *  - "Settings..." opens Beige Box Launcher.app (in the bundle's Resources) on the
  *    prefs file this emulator was started with; "Show Launcher" opens its window.
  *  - "Disks" menu and title bar buttons: mount a disk image, open the shared
  *    folder, settings.
@@ -29,7 +29,7 @@
 #include "sysdeps.h"
 #include "disk.h"
 #include "extfs.h"
-#include "midimac_ui.h"
+#include "beigebox_ui.h"
 
 static NSString *prefs_file = nil;
 static NSWindow *emulator_window = nil;
@@ -136,7 +136,7 @@ static void copy_to_shared(NSString *path)
 	NSString *shared = shared_folder();
 	if (shared == nil) {
 		show_alert(@"No shared folder",
-			@"Choose a shared folder in Midi Mac Settings to copy files into the emulated Mac.");
+			@"Choose a shared folder in Beige Box Settings to copy files into the emulated Mac.");
 		return;
 	}
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -165,7 +165,7 @@ static void copy_to_shared(NSString *path)
 
 static NSString *converted_folder(void)
 {
-	NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Midi Mac/Converted"];
+	NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Beige Box/Converted"];
 	[[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
 	return dir;
 }
@@ -236,7 +236,7 @@ static void insert_failed(const char *path, const char *reason)
 	show_alert([NSString stringWithFormat:@"Could not mount %@", name], [NSString stringWithUTF8String:reason]);
 }
 
-void MidiMacHandleDrop(const char *cpath)
+void BeigeBoxHandleDrop(const char *cpath)
 {
 	@autoreleasepool {
 		NSString *path = [NSString stringWithUTF8String:cpath];
@@ -254,17 +254,17 @@ void MidiMacHandleDrop(const char *cpath)
  *  Menu and button actions
  */
 
-@interface MidiMacActions : NSObject
+@interface BeigeBoxActions : NSObject
 - (void)openSettings:(id)sender;
 - (void)showLauncher:(id)sender;
 - (void)mountImage:(id)sender;
 - (void)openShared:(id)sender;
 @end
 
-@implementation MidiMacActions
+@implementation BeigeBoxActions
 - (void)openSettings:(id)sender
 {
-	NSString *helper = bundle_resource(@"Midi Mac Launcher.app");
+	NSString *helper = bundle_resource(@"Beige Box Launcher.app");
 	if (helper == nil || ![[NSFileManager defaultManager] fileExistsAtPath:helper] || prefs_file == nil) {
 		NSBeep();
 		return;
@@ -281,7 +281,7 @@ void MidiMacHandleDrop(const char *cpath)
 
 - (void)showLauncher:(id)sender
 {
-	NSString *helper = bundle_resource(@"Midi Mac Launcher.app");
+	NSString *helper = bundle_resource(@"Beige Box Launcher.app");
 	if (helper == nil || ![[NSFileManager defaultManager] fileExistsAtPath:helper]) {
 		NSBeep();
 		return;
@@ -317,14 +317,14 @@ void MidiMacHandleDrop(const char *cpath)
 {
 	NSString *shared = shared_folder();
 	if (shared == nil) {
-		show_alert(@"No shared folder", @"Choose a shared folder in Midi Mac Settings.");
+		show_alert(@"No shared folder", @"Choose a shared folder in Beige Box Settings.");
 		return;
 	}
 	[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:shared]];
 }
 @end
 
-static MidiMacActions *actions = nil;
+static BeigeBoxActions *actions = nil;
 static NSMenuItem *settings_item = nil;
 
 
@@ -366,11 +366,11 @@ static NSMenuItem *add_item(NSMenu *menu, NSString *title, SEL action, NSString 
 	return i;
 }
 
-void MidiMacInstallMenu(const char *prefs_path)
+void BeigeBoxInstallMenu(const char *prefs_path)
 {
 	@autoreleasepool {
 		if (actions == nil)
-			actions = [[MidiMacActions alloc] init];
+			actions = [[BeigeBoxActions alloc] init];
 		if (prefs_path && *prefs_path)
 			prefs_file = [[NSString alloc] initWithUTF8String:prefs_path];
 		DiskSetInsertFailedCallback(insert_failed);
@@ -412,7 +412,7 @@ void MidiMacInstallMenu(const char *prefs_path)
 			add_item(disks, @"Mount Disk Image\u2026", @selector(mountImage:), @"");
 			add_item(disks, @"Open Shared Folder", @selector(openShared:), @"");
 			[disks addItem:[NSMenuItem separatorItem]];
-			add_item(disks, @"Show Midi Mac Launcher", @selector(showLauncher:), @"");
+			add_item(disks, @"Show Beige Box Launcher", @selector(showLauncher:), @"");
 			NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Disks" action:nil keyEquivalent:@""];
 			top.submenu = disks;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)1, [main_menu numberOfItems])];
@@ -500,21 +500,21 @@ static void watch_position(NSWindow *w)
 		}] retain];
 }
 
-void MidiMacWindowCreated(void *nswindow)
+void BeigeBoxWindowCreated(void *nswindow)
 {
 	@autoreleasepool {
 		NSWindow *w = (__bridge NSWindow *)nswindow;
 		if (w == nil)
 			return;
 		if (actions == nil)
-			actions = [[MidiMacActions alloc] init];
+			actions = [[BeigeBoxActions alloc] init];
 		if (w != emulator_window) {
 			restore_position(w);
 			watch_position(w);
 		}
 		emulator_window = w;
 		for (NSTitlebarAccessoryViewController *c in w.titlebarAccessoryViewControllers)
-			if ([c.identifier isEqualToString:@"midimac"])
+			if ([c.identifier isEqualToString:@"beigebox"])
 				return;
 
 		NSStackView *stack = [NSStackView stackViewWithViews:@[
@@ -525,7 +525,7 @@ void MidiMacWindowCreated(void *nswindow)
 		stack.spacing = 4;
 		stack.edgeInsets = NSEdgeInsetsMake(0, 0, 0, 8);
 		NSTitlebarAccessoryViewController *acc = [[NSTitlebarAccessoryViewController alloc] init];
-		acc.identifier = @"midimac";
+		acc.identifier = @"beigebox";
 		acc.view = stack;
 		[stack setFrameSize:stack.fittingSize];
 		acc.layoutAttribute = NSLayoutAttributeTrailing;

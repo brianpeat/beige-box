@@ -1,6 +1,6 @@
-# Midi Mac
+# Beige Box
 
-This is **Midi Mac**, a Basilisk II fork that turns the emulated Mac's modem and printer ports into CoreMIDI ports, so classic Mac MIDI software can talk to modern MIDI apps and hardware. See **[MIDI_MAC.md](MIDI_MAC.md)** for what works and how to use it.
+**Beige Box** is a classic Mac for your modern Mac, with real MIDI. It's a Basilisk II fork with a launcher, a disk browser, a web proxy for old browsers, a resizable screen, and modem and printer ports that work as CoreMIDI ports. See **[BEIGE_BOX.md](BEIGE_BOX.md)** for what works and how to use it.
 
 The original macemu README follows.
 

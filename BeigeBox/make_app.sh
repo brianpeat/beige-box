@@ -1,26 +1,26 @@
 #!/bin/sh
-# Build "Midi Mac.app" from the Unix Basilisk II build.
-# Usage: MidiMac/make_app.sh [output-dir]   (run from the repo root, after building
+# Build "Beige Box.app" from the Unix Basilisk II build.
+# Usage: BeigeBox/make_app.sh [output-dir]   (run from the repo root, after building
 # BasiliskII in BasiliskII/src/Unix)
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/build}"
 BIN="$ROOT/BasiliskII/src/Unix/BasiliskII"
-APP="$OUT/Midi Mac.app"
+APP="$OUT/Beige Box.app"
 [ -x "$BIN" ] || { echo "Build BasiliskII in BasiliskII/src/Unix first" >&2; exit 1; }
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BasiliskII"
-cp "$ROOT/MidiMac/midimac" "$APP/Contents/MacOS/midimac"
-cp "$ROOT/MidiMac/Info.plist" "$APP/Contents/Info.plist"
-cp "$ROOT/MidiMac/prefs.template" "$APP/Contents/Resources/prefs.template"
+cp "$ROOT/BeigeBox/beigebox" "$APP/Contents/MacOS/beigebox"
+cp "$ROOT/BeigeBox/Info.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/BeigeBox/prefs.template" "$APP/Contents/Resources/prefs.template"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$APP/Contents/Resources/BasiliskII.icns"
 # Launcher (machines, settings, disk browser)
-SET="$APP/Contents/Resources/Midi Mac Launcher.app"
+SET="$APP/Contents/Resources/Beige Box Launcher.app"
 mkdir -p "$SET/Contents/MacOS" "$SET/Contents/Resources/hfsutils"
-swiftc -O -o "$SET/Contents/MacOS/Midi Mac Launcher" "$ROOT"/MidiMac/Launcher/*.swift
-swiftc -O -o "$APP/Contents/MacOS/midimac-proxy" "$ROOT/MidiMac/Proxy/main.swift"
-cp "$ROOT/MidiMac/Launcher/Info.plist" "$SET/Contents/Info.plist"
+swiftc -O -o "$SET/Contents/MacOS/Beige Box Launcher" "$ROOT"/BeigeBox/Launcher/*.swift
+swiftc -O -o "$APP/Contents/MacOS/beigebox-proxy" "$ROOT/BeigeBox/Proxy/main.swift"
+cp "$ROOT/BeigeBox/Launcher/Info.plist" "$SET/Contents/Info.plist"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$SET/Contents/Resources/BasiliskII.icns"
 # hfsutils (GPL, Robert Leslie) lets the disk browser read and write HFS images
 HFSU="${HFSUTILS:-$(brew --prefix hfsutils 2>/dev/null)}"

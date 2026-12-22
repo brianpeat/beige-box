@@ -44,7 +44,7 @@
 #include "my_sdl.h"
 #if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
 #include <SDL_syswm.h>
-#include "midimac_ui.h"
+#include "beigebox_ui.h"
 #endif
 #if SDL_VERSION_ATLEAST(2, 0, 0) && !SDL_VERSION_ATLEAST(3, 0, 0)
 
@@ -87,7 +87,7 @@ using std::vector;
 static vector<VIDEO_MODE> VideoModes;
 
 #if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
-#define MIDIMAC_RESIZE 1
+#define BEIGEBOX_RESIZE 1
 static volatile Uint32 resize_changed_at = 0;	// When the user last changed the window size (0 = done)
 #endif
 
@@ -752,8 +752,8 @@ static SDL_Surface *init_sdl_video(int width, int height, int depth, Uint32 flag
 		window_height = desktop_mode.h;
 	}
 	
-#ifdef MIDIMAC_RESIZE
-	// Midi Mac: the window can be resized; the old Mac's screen follows
+#ifdef BEIGEBOX_RESIZE
+	// Beige Box: the window can be resized; the old Mac's screen follows
 	if (!(window_flags & SDL_WINDOW_FULLSCREEN_DESKTOP))
 		window_flags |= SDL_WINDOW_RESIZABLE;
 #endif
@@ -766,7 +766,7 @@ static SDL_Surface *init_sdl_video(int width, int height, int depth, Uint32 flag
 		if ((old_window_flags & window_flags_to_monitor) != (window_flags & window_flags_to_monitor)) {
 			delete_sdl_video_window();
 		} else if (old_window_width != m * window_width || old_window_height != m * window_height) {
-#ifdef MIDIMAC_RESIZE
+#ifdef BEIGEBOX_RESIZE
 			// Same kind of window, new size: resize it where it is
 			SDL_SetWindowResizable(sdl_window, (window_flags & SDL_WINDOW_RESIZABLE) ? SDL_TRUE : SDL_FALSE);
 			SDL_SetWindowSize(sdl_window, m * window_width, m * window_height);
@@ -798,11 +798,11 @@ static SDL_Surface *init_sdl_video(int width, int height, int depth, Uint32 flag
 		set_window_name();
 #if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
 		{
-			// Midi Mac: title bar buttons
+			// Beige Box: title bar buttons
 			SDL_SysWMinfo wm_info;
 			SDL_VERSION(&wm_info.version);
 			if (SDL_GetWindowWMInfo(sdl_window, &wm_info))
-				MidiMacWindowCreated((void *)wm_info.info.cocoa.window);
+				BeigeBoxWindowCreated((void *)wm_info.info.cocoa.window);
 		}
 #endif
 	}
@@ -1535,7 +1535,7 @@ bool VideoInit(bool classic)
 		{ 0, }
 	};
 #elif defined(HAVE_FRAMEWORK_COREMIDI)
-	// Midi Mac: offer every common size that fits the host display, so the
+	// Beige Box: offer every common size that fits the host display, so the
 	// Monitors control panel can switch to sizes larger than the startup one
 	video_modes[] = {
 		{   -1,   -1, 0x80 },
@@ -1850,8 +1850,8 @@ void VideoVBL(void)
 		VSLDoInterruptService(private_data->vslServiceID);
 }
 #else
-#ifdef MIDIMAC_RESIZE
-// Midi Mac: when the user has finished resizing the window, pick the largest
+#ifdef BEIGEBOX_RESIZE
+// Beige Box: when the user has finished resizing the window, pick the largest
 // screen size that fits and ask the old Mac to switch to it
 static void check_window_resize(void)
 {
@@ -1901,7 +1901,7 @@ void VideoInterrupt(void)
 	// We must fill in the events queue in the same thread that did call SDL_SetVideoMode()
 	SDL_PumpEvents();
 
-#ifdef MIDIMAC_RESIZE
+#ifdef BEIGEBOX_RESIZE
 	check_window_resize();
 	VideoResizeTick();
 #endif
@@ -2404,7 +2404,7 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
 			
 		case SDL_DROPFILE:
 #if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
-			MidiMacHandleDrop(event->drop.file);	// Mount disk images, copy other files to the shared folder
+			BeigeBoxHandleDrop(event->drop.file);	// Mount disk images, copy other files to the shared folder
 #else
 			CDROMDrop(event->drop.file);
 #endif
@@ -2414,14 +2414,14 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
 
 		case SDL_WINDOWEVENT: {
 			switch (event->window.event) {
-#ifdef MIDIMAC_RESIZE
+#ifdef BEIGEBOX_RESIZE
 				case SDL_WINDOWEVENT_SIZE_CHANGED:
 					if (display_type == DISPLAY_WINDOW && !is_fullscreen(sdl_window))
 						resize_changed_at = SDL_GetTicks();
 					break;
 #endif
 				case SDL_WINDOWEVENT_RESIZED: {
-#ifdef MIDIMAC_RESIZE
+#ifdef BEIGEBOX_RESIZE
 					if (display_type == DISPLAY_WINDOW && !is_fullscreen(sdl_window))
 						resize_changed_at = SDL_GetTicks();
 #endif
@@ -2501,7 +2501,7 @@ static void handle_events(void)
 				break;
 
 			case SDL_MOUSEWHEEL: {
-				// Midi Mac: trackpads and smooth mice send many small steps, so add
+				// Beige Box: trackpads and smooth mice send many small steps, so add
 				// them up and send a key press for each whole step, instead of one
 				// for every event. Mode 2 turns the wheel off.
 				static float wheel_sum = 0;

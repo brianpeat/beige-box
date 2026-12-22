@@ -2426,7 +2426,7 @@ int16 ExtFSHFS(uint32 vcb, uint16 selectCode, uint32 paramBlock, uint32 globalsP
 
 
 /*
- *  Midi Mac: the host folder changed. Bump the volume's modification date; the
+ *  Beige Box: the host folder changed. Bump the volume's modification date; the
  *  Finder polls it and rescans the volume's open windows when it changes.
  */
 

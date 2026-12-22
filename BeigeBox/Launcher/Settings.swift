@@ -1,7 +1,7 @@
-// Midi Mac Launcher: the settings window for one machine (a Basilisk II prefs file).
+// Beige Box Launcher: the settings window for one machine (a Basilisk II prefs file).
 //
 // Opened from the launcher (with a machine: has a Name field, closes when done)
-// or on its own from a running Midi Mac (quits when done).
+// or on its own from a running Beige Box (quits when done).
 //
 // Lines the window does not manage are kept as they are.
 
@@ -87,7 +87,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     func build() {
-        window.title = machine.map { isNew ? "New Machine" : "\($0.name) Settings" } ?? "Midi Mac Settings"
+        window.title = machine.map { isNew ? "New Machine" : "\($0.name) Settings" } ?? "Beige Box Settings"
         window.delegate = self
         window.isReleasedWhenClosed = false
 
@@ -163,7 +163,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             [NSGridCell.emptyContentView, note("MIDI ports appear in your Mac's MIDI apps under these names.")],
             [label("Network:"), networkCheck],
             [NSGridCell.emptyContentView, proxyCheck],
-            [NSGridCell.emptyContentView, note("Lets Netscape and other old browsers open today's sites. In the browser, set the HTTP proxy to 10.0.2.2, port 8765, then open http://midimac/")],
+            [NSGridCell.emptyContentView, note("Lets Netscape and other old browsers open today's sites. In the browser, set the HTTP proxy to 10.0.2.2, port 8765, then open http://beigebox/")],
         ])
         grid.rowSpacing = 10
         grid.columnSpacing = 10
@@ -258,7 +258,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
 
     @objc func save() {
         if romField.stringValue.isEmpty {
-            alert("Choose a ROM file", "Midi Mac needs a Macintosh ROM file to start. A Quadra 650 ROM is recommended.")
+            alert("Choose a ROM file", "Beige Box needs a Macintosh ROM file to start. A Quadra 650 ROM is recommended.")
             return
         }
         if disks.isEmpty {

@@ -1,4 +1,4 @@
-// Midi Mac Launcher: reading and writing classic Mac (HFS) disk images.
+// Beige Box Launcher: reading and writing classic Mac (HFS) disk images.
 //
 // Uses hfsutils (hmount, hls, hcopy, ...; GPL, by Robert Leslie), bundled in
 // Resources/hfsutils. Files move between the image and the host as MacBinary,
@@ -256,12 +256,12 @@ final class HFSVolume {
     private(set) var freeBytes: Int64 = 0
     let lock = NSLock()
 
-    // Opens the image; if Midi Mac has it open, offers a read-only snapshot through allowSnapshot
+    // Opens the image; if Beige Box has it open, offers a read-only snapshot through allowSnapshot
     init(path: String, allowSnapshot: Bool) throws {
         originalPath = path
         imagePath = path
         readOnly = !FileManager.default.isWritableFile(atPath: path)
-        home = (NSTemporaryDirectory() as NSString).appendingPathComponent("midimac-hfs-\(UUID().uuidString)")
+        home = (NSTemporaryDirectory() as NSString).appendingPathComponent("beigebox-hfs-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
 
         // Disk Copy 4.2 images: browse the disk inside, read-only
@@ -276,7 +276,7 @@ final class HFSVolume {
         var r = mount()
         if r.status != 0 && r.err.contains("lock") {
             guard allowSnapshot else { throw HFSError(message: "in use") }
-            // Midi Mac is using it: browse an instant copy (APFS clone) instead
+            // Beige Box is using it: browse an instant copy (APFS clone) instead
             let snap = (home as NSString).appendingPathComponent("snapshot.dsk")
             if copyfile(imagePath, snap, nil, copyfile_flags_t(COPYFILE_CLONE)) != 0 {
                 throw HFSError(message: "The disk image is in use and could not be copied.")
@@ -290,7 +290,7 @@ final class HFSVolume {
             close()
             let msg = r.err.trimmingCharacters(in: .whitespacesAndNewlines)
             throw HFSError(message: msg.contains("not a") || msg.contains("no HFS") || msg.contains("unknown")
-                ? "This isn't a disk Midi Mac can read. The disk browser reads HFS (Mac OS Standard) disk images."
+                ? "This isn't a disk Beige Box can read. The disk browser reads HFS (Mac OS Standard) disk images."
                 : msg)
         }
         try refreshInfo()
@@ -494,7 +494,7 @@ final class HFSVolume {
         }
         try h.truncate(atOffset: UInt64(bytes))   // Sparse: takes no space until used
         try h.close()
-        let home = (NSTemporaryDirectory() as NSString).appendingPathComponent("midimac-hfs-\(UUID().uuidString)")
+        let home = (NSTemporaryDirectory() as NSString).appendingPathComponent("beigebox-hfs-\(UUID().uuidString)")
         try fm.createDirectory(atPath: home, withIntermediateDirectories: true)
         defer { try? fm.removeItem(atPath: home) }
         let r = runTool("hformat", [Data("-l".utf8), macRoman(String(hfsName(fromHost: name).prefix(27))), Data(path.utf8)],

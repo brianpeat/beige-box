@@ -94,7 +94,7 @@ using std::string;
 #include "prefs_editor.h"
 #include "macos_util.h"
 #if defined(__APPLE__) && defined(HAVE_FRAMEWORK_COREMIDI)
-#include "midimac_ui.h"
+#include "beigebox_ui.h"
 #endif
 #include "user_strings.h"
 #include "version.h"
@@ -816,10 +816,10 @@ int main(int argc, char **argv)
 		QuitEmulator();
 
 #if defined(__APPLE__) && defined(HAVE_FRAMEWORK_COREMIDI)
-	// Midi Mac: "Settings..." menu item
+	// Beige Box: "Settings..." menu item
 	{
 		extern string UserPrefsPath;	// from prefs_unix.cpp
-		MidiMacInstallMenu(UserPrefsPath.c_str());
+		BeigeBoxInstallMenu(UserPrefsPath.c_str());
 	}
 #endif
 	D(bug("Initialization complete\n"));

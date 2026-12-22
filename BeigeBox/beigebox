@@ -1,31 +1,28 @@
 #!/bin/sh
-# Midi Mac launcher script.
-#   midimac                    open the launcher (or start the machine set to
+# Beige Box launcher script.
+#   beigebox                    open the launcher (or start the machine set to
 #                              start automatically; hold Option to skip that)
-#   midimac --machine <folder> start the machine in that folder (its prefs file
+#   beigebox --machine <folder> start the machine in that folder (its prefs file
 #                              is <folder>/prefs)
-#   midimac --config <prefs>   start Basilisk II with any prefs file
-#   midimac --settings         open the launcher
-# Machines live in ~/Library/Application Support/Midi Mac/Machines.
+#   beigebox --config <prefs>   start Basilisk II with any prefs file
+#   beigebox --settings         open the launcher
+# Machines live in ~/Library/Application Support/Beige Box/Machines.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 RES="$DIR/../Resources"
-SUPPORT="$HOME/Library/Application Support/Midi Mac"
-LAUNCHER="$RES/Midi Mac Launcher.app"
+LAUNCHER="$RES/Beige Box Launcher.app"
 
 case " $* " in
   *" --config "*) exec "$DIR/BasiliskII" "$@" ;;
 esac
 
-mkdir -p "$SUPPORT/Shared"
-
 if [ "$1" = "--machine" ] && [ -n "$2" ]; then
   PREFS="$2/prefs"
   shift 2
   # Web proxy for old browsers (10.0.2.2:8765 inside the emulated Mac). It quits
-  # when this Mac does: after exec, Midi Mac is its parent. If another Mac is
+  # when this Mac does: after exec, Beige Box is its parent. If another Mac is
   # already running one, this one fails to listen and quits, and both share it.
   if [ "$(sed -n 's/^webproxy //p' "$PREFS" | head -1)" != "false" ] && grep -q '^ether slirp' "$PREFS"; then
-    "$DIR/midimac-proxy" --port 8765 --watch-parent 2>/dev/null &
+    "$DIR/beigebox-proxy" --port 8765 --watch-parent 2>/dev/null &
   fi
   exec "$DIR/BasiliskII" --config "$PREFS" "$@"
 fi

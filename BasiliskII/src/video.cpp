@@ -971,7 +971,7 @@ int16 VideoDriverStatus(uint32 pb, uint32 dce)
 
 
 /*
- *  Midi Mac: resizing the old Mac's screen from the host
+ *  Beige Box: resizing the old Mac's screen from the host
  *
  *  When the window is resized, the host asks for another resolution with
  *  VideoRequestResolution(). The switch itself has to happen in the old Mac,
@@ -1044,5 +1044,5 @@ void VideoGNEFilter(M68kRegisters *r)
 	Execute68k(SlotROMResizeProc, &q);
 	resize_busy = false;
 	if ((int16)q.d[0] != 0)
-		printf("Midi Mac: could not change the screen size (Display Manager error %d)\n", (int16)q.d[0]);
+		printf("Beige Box: could not change the screen size (Display Manager error %d)\n", (int16)q.d[0]);
 }

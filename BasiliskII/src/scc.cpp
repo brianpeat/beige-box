@@ -1,7 +1,7 @@
 /*
  *  scc.cpp - Zilog 8530 SCC serial chip emulation (for MIDI interfaces)
  *
- *  Midi Mac (C) 2026, based on Basilisk II (C) 1997-2008 Christian Bauer
+ *  Beige Box (C) 2026, based on Basilisk II (C) 1997-2008 Christian Bauer
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -378,7 +378,7 @@ void receive_notify(void)
 
 void SCCInit(uint32 base_mac)
 {
-	log_access = getenv("MIDIMAC_SCC_LOG") != NULL;
+	log_access = getenv("BEIGEBOX_SCC_LOG") != NULL;
 	log_count = 0;
 	chan[CHAN_A].port = 0;	// Modem port
 	chan[CHAN_B].port = 1;	// Printer port

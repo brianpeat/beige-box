@@ -273,7 +273,7 @@ extern void VideoQuitFullScreen(void);
 
 extern void VideoInterrupt(void);
 
-// Midi Mac: resizing the old Mac's screen from the host (see video.cpp)
+// Beige Box: resizing the old Mac's screen from the host (see video.cpp)
 extern void VideoRequestResolution(uint32 resolution_id);
 extern void VideoResizeTick(void);
 struct M68kRegisters;

@@ -1,7 +1,7 @@
 /*
  *  midi_coremidi.cpp - Bridge an emulated serial port to CoreMIDI virtual ports
  *
- *  Midi Mac (C) 2026, based on Basilisk II (C) 1997-2008 Christian Bauer
+ *  Beige Box (C) 2026, based on Basilisk II (C) 1997-2008 Christian Bauer
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -180,7 +180,7 @@ static bool ensure_client(void)
 {
 	pthread_mutex_lock(&client_lock);
 	if (midi_client == 0) {
-		OSStatus err = MIDIClientCreate(CFSTR("Midi Mac"), NULL, NULL, &midi_client);
+		OSStatus err = MIDIClientCreate(CFSTR("Beige Box"), NULL, NULL, &midi_client);
 		if (err != noErr) {
 			fprintf(stderr, "MIDI: could not create CoreMIDI client (%d)\n", (int)err);
 			midi_client = 0;

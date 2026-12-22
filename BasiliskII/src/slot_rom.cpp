@@ -45,7 +45,7 @@ static uint32 p;
 // Length of slot ROM
 static int slot_rom_size = 0;
 
-// Midi Mac: Mac addresses of the screen resizing routines
+// Beige Box: Mac addresses of the screen resizing routines
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0;
 
 
@@ -320,10 +320,10 @@ bool InstallSlotROM(void)
 	Word(0x70e8);						// Close()
 	Word(0x4e75);
 
-	// Midi Mac: screen resizing from the host (see VideoGNEFilter() in video.cpp)
+	// Beige Box: screen resizing from the host (see VideoGNEFilter() in video.cpp)
 	uint32 resizeFilter = p;			// GetNextEvent filter (jGNEFilter)
 	Word(0x598f);						// subq.l #4,sp         room for the next filter's address
-	Word(M68K_EMUL_OP_MIDIMAC_GNE);		//                      host fills it in (or 0)
+	Word(M68K_EMUL_OP_BEIGEBOX_GNE);		//                      host fills it in (or 0)
 	Word(0x4a97);						// tst.l (sp)
 	Word(0x6702);						// beq.s +2
 	Word(0x4e75);						// rts                  on to the next filter

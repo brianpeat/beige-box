@@ -1,5 +1,5 @@
-// Midi Mac Launcher: the disk browser. Shows what's on a classic Mac disk image,
-// whether or not Midi Mac is running and whatever system the disk holds.
+// Beige Box Launcher: the disk browser. Shows what's on a classic Mac disk image,
+// whether or not Beige Box is running and whatever system the disk holds.
 // Drag files out to the Finder or in from it; resource forks and Mac file types
 // come along.
 
@@ -424,7 +424,7 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
     @objc func openOnHost() {
         let nodes = topSelectedNodes().filter { !$0.isFolder }
         guard !nodes.isEmpty else { return }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Midi Mac Open/\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Beige Box Open/\(UUID().uuidString)")
         run("Opening…") {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             var made: [URL] = []

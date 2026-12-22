@@ -1,18 +1,28 @@
-# Midi Mac
+# Beige Box
 
-Midi Mac is a fork of [Basilisk II](https://github.com/kanjitalk755/macemu) for macOS
-that turns the emulated Mac's **modem and printer ports into MIDI ports** on your
-modern Mac. Classic Mac MIDI software (sequencers, notation programs, librarians)
-can then play and record through any CoreMIDI app or hardware: a DAW, a soft
-synth, a USB MIDI interface, or a keyboard.
+Beige Box is a classic Mac for your modern Mac, with real MIDI. It's a modified
+version of [Basilisk II](https://github.com/kanjitalk755/macemu) for macOS, with:
 
-When Midi Mac runs, these ports show up in Audio MIDI Setup and in every MIDI app:
+- a launcher for several machines, each with its own settings
+- a disk browser for old disk images, even when no machine is running
+- a web proxy so old browsers can open today's sites
+- drag and drop, a shared folder, and a screen that follows the window's size
+- **modem and printer ports that are MIDI ports** on your modern Mac
+
+Classic Mac MIDI software (sequencers, notation programs, librarians) can play and
+record through any CoreMIDI app or hardware: a DAW, a soft synth, a USB MIDI
+interface, or a keyboard. When Beige Box runs, these ports show up in Audio MIDI
+Setup and in every MIDI app:
 
 - **Midi Mac Modem Port** (in and out)
 - **Midi Mac Printer Port** (in and out)
 
+Beige Box was called Midi Mac until December 2026. The ports keep that name so
+MIDI apps that are already set up stay connected. The first time Beige Box runs,
+it moves your machines and settings from the old Midi Mac folder to its own.
+
 It was inspired by Midi vMac, a Mini vMac build that did the same for a Mac Plus.
-Basilisk II emulates 68040 Macs, so Midi Mac runs System 7.5 to Mac OS 8.1 at
+Basilisk II emulates 68040 Macs, so Beige Box runs System 7.5 to Mac OS 8.1 at
 any screen size.
 
 ## What works
@@ -40,7 +50,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 ### How it works
 
 Most classic MIDI software skips the Mac's serial driver and programs the
-Zilog Z8530 serial chip (SCC) directly, so Midi Mac emulates that chip
+Zilog Z8530 serial chip (SCC) directly, so Beige Box emulates that chip
 (`BasiliskII/src/scc.cpp`). Bytes are paced at real MIDI speed (31,250 baud, 320
 microseconds a byte); some programs hang if the chip reports a byte as sent
 instantly. The chip connects to a CoreMIDI bridge
@@ -54,14 +64,14 @@ MIDI packets: running status, real-time messages and SysEx are handled.
   memory address. With 16 MB or more they crash or freeze. The default is 14 MB,
   the most that leaves room for the ROM below the 16 MB line.
 - **MIDI interface clock.** Programs that ask for the interface clock speed can be
-  left at 1 MHz; Midi Mac always runs at MIDI speed.
+  left at 1 MHz; Beige Box always runs at MIDI speed.
 - **The printer port is MIDI only.** Printing is not supported yet.
 - No JIT on Apple Silicon, so the emulated CPU runs in the interpreter. It is still
   fast enough for MIDI work.
 
 ## What you need
 
-Midi Mac does not include any Apple software. You need:
+Beige Box does not include any Apple software. You need:
 
 - A **Mac ROM file**. A Quadra 650 (or other 68040 Mac) ROM is recommended.
 - A **startup disk image** with System 7.5 to 7.6.1 (or Mac OS 8.1) installed.
@@ -83,17 +93,17 @@ cd BasiliskII/src/Unix
 ./autogen.sh
 make
 cd ../../..
-MidiMac/make_app.sh
+BeigeBox/make_app.sh
 ```
 
-This writes `build/Midi Mac.app`, with the launcher (`MidiMac/Launcher/*.swift`,
+This writes `build/Beige Box.app`, with the launcher (`BeigeBox/Launcher/*.swift`,
 built with `swiftc`) inside it. The app links against the Homebrew libraries,
 so it runs on Macs that have them installed. The disk browser needs hfsutils
 (`brew install hfsutils`); `make_app.sh` copies its tools into the app.
 
 ## Using it
 
-Open `Midi Mac.app`. It opens the **launcher**: a window with an icon for each
+Open `Beige Box.app`. It opens the **launcher**: a window with an icon for each
 of your machines. A machine is a set of settings: a ROM, disks, memory, screen,
 ports and so on. From the launcher you can:
 
@@ -108,12 +118,12 @@ ports and so on. From the launcher you can:
   Trash; its disk images aren't touched), show it in the Finder, or make it
   start automatically.
 
-**When Midi Mac opens** (bottom left) picks between showing the launcher and
-starting one machine straight away. Hold Option while opening Midi Mac to get the
-launcher anyway. While a machine is running, choose **Disks > Show Midi Mac
+**When Beige Box opens** (bottom left) picks between showing the launcher and
+starting one machine straight away. Hold Option while opening Beige Box to get the
+launcher anyway. While a machine is running, choose **Disks > Show Beige Box
 Launcher** to get back to it.
 
-To change a running machine's settings, choose **Midi Mac > Settings…**
+To change a running machine's settings, choose **Beige Box > Settings…**
 (Command-comma) or click the gear in its title bar. Changes take effect the next
 time it starts.
 
@@ -121,7 +131,7 @@ The settings cover the ROM, disk images (in startup order, each optionally
 read-only), the shared folder, memory, screen size and colors, the modem and
 printer ports (MIDI or off, with optional port names) and network access.
 
-Machines are stored in `~/Library/Application Support/Midi Mac/Machines`, one
+Machines are stored in `~/Library/Application Support/Beige Box/Machines`, one
 folder each, holding its `prefs` file and its PRAM (`xpram`: the startup disk
 choice and control panel settings). The first time the launcher opens, an older
 single `prefs` file becomes the first machine and is kept as `prefs (before
@@ -130,7 +140,7 @@ machine's shared folder appears on the old Mac as a disk called **Shared**.
 
 ### The disk browser
 
-Opens a classic Mac disk image on this Mac, whether or not Midi Mac is running
+Opens a classic Mac disk image on this Mac, whether or not Beige Box is running
 and whatever system is on it, and lists its files and folders with their type and
 creator, size and date.
 
@@ -160,12 +170,12 @@ The emulator window has three buttons at the right of its title bar, also in the
 - **Mount Disk Image** (disk with a plus): mounts images on the old Mac's desktop
   while it runs, without adding them to Settings. Up to four at a time. CD images
   (.iso, .cdr, .toast) mount read-only. Modern .dmg images are converted to a plain
-  copy in `~/Library/Application Support/Midi Mac/Converted` first. To remove an
+  copy in `~/Library/Application Support/Beige Box/Converted` first. To remove an
   image, drag it to the Trash or choose **Put Away** on the old Mac.
 - **Open Shared Folder** (folder): shows the shared folder in the Finder.
 - **Settings** (gear).
 
-The Disks menu also has **Show Midi Mac Launcher**.
+The Disks menu also has **Show Beige Box Launcher**.
 
 Disk Copy images (.img, .image, .smi) are not mounted directly: copy them to the
 Shared disk and open them with Disk Copy on the old Mac.
@@ -180,8 +190,8 @@ seconds.
 
 ### Web proxy for old browsers
 
-Old browsers can't open today's secure sites, and choke on modern pages. Midi Mac
-runs a small proxy (`MidiMac/Proxy/main.swift`) while the emulator runs: it
+Old browsers can't open today's secure sites, and choke on modern pages. Beige Box
+runs a small proxy (`BeigeBox/Proxy/main.swift`) while the emulator runs: it
 fetches pages securely with your Mac's networking, strips scripts, style sheets
 and modern markup, converts text to Latin-1 and images to plain JPEGs, and turns
 `https://` links into `http://` so they come back through the proxy. Downloads
@@ -189,7 +199,7 @@ pass through unchanged.
 
 In the old Mac's browser, set the HTTP proxy to **10.0.2.2**, port **8765**, or
 use the automatic proxy configuration script **http://10.0.2.2:8765/proxy.pac**.
-Then open **http://midimac/** for a start page with search and classic Mac sites.
+Then open **http://beigebox/** for a start page with search and classic Mac sites.
 
 For iCab 2.9.9: Edit › Preferences › Network › Identity / Proxies, choose
 **Automatic proxy configuration** and enter the script address above. The first

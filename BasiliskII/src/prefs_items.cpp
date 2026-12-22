@@ -85,7 +85,7 @@ prefs_desc common_prefs_items[] = {
 	{"ignoresegv", TYPE_BOOLEAN, false,    "ignore illegal memory accesses"},
 	{"host_domain", TYPE_STRING, true,	"handle DNS requests for this domain on the host (slirp only)"},
 	{"title", TYPE_STRING, false,	"window title"},
-	{"webproxy", TYPE_BOOLEAN, false, "run Midi Mac's web proxy for old browsers (started by the app's launcher)"},
+	{"webproxy", TYPE_BOOLEAN, false, "run Beige Box's web proxy for old browsers (started by the app's launcher)"},
 	{"sound_buffer", TYPE_INT32, false,	"sound buffer length"},
 	{"name_encoding", TYPE_INT32, false,	"file name encoding"},
 	{"delay", TYPE_INT32, false,	"additional delay [uS] every 64k instructions"},

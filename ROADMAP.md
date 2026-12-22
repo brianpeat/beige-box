@@ -1,4 +1,4 @@
-# Midi Mac roadmap
+# Beige Box roadmap
 
 Ideas collected so far, grouped by area. Numbers are for reference, not order.
 Next: pick from the list below. Built so far: the web proxy (1), the launcher (2)
@@ -6,7 +6,7 @@ and the disk browser (3).
 
 ## Internet
 
-1. **Web proxy for old browsers.** A small proxy built into Midi Mac so Netscape,
+1. **Web proxy for old browsers.** A small proxy built into Beige Box so Netscape,
    iCab and other classic browsers can load today's sites: it fetches HTTPS pages
    for them, simplifies the HTML and converts images to formats they understand.
    Main use: browsing and downloading from the vintage Mac software archives
@@ -15,17 +15,17 @@ and the disk browser (3).
 
 ## Launcher and disks
 
-2. **Launcher window, Parallels style.** Midi Mac opens to a window of icons, one
+2. **Launcher window, Parallels style.** Beige Box opens to a window of icons, one
    per machine (startup disk plus its settings). From there: start one, edit its
    settings, edit the app's settings, or open the disk browser. A setting per
    machine to start it automatically and skip the launcher.
-3. **Disk browser.** Open any old disk image on the host, whether or not Midi Mac
+3. **Disk browser.** Open any old disk image on the host, whether or not Beige Box
    is running and whatever system the old Mac runs: list its files, drag files
    out and in (keeping resource forks, type and creator), rename, delete, make
    folders, and create new blank disks. Handles raw HFS images and Disk Copy 4.2
    images.
 4. **Open from the Finder.** Double-click a disk image, or drop it on the Dock
-   icon, to open it in Midi Mac.
+   icon, to open it in Beige Box.
 5. **One-click disk backup.** An instant copy of a disk (an APFS clone, which
    takes no extra space at first) before risky installs, with a way to roll back.
 6. **Real host mounting (parked).** A file system extension (FSKit) so old disks

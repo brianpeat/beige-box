@@ -1,7 +1,7 @@
 /*
  *  scc.h - Zilog 8530 SCC serial chip emulation (for MIDI interfaces)
  *
- *  Midi Mac (C) 2026, based on Basilisk II (C) 1997-2008 Christian Bauer
+ *  Beige Box (C) 2026, based on Basilisk II (C) 1997-2008 Christian Bauer
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
