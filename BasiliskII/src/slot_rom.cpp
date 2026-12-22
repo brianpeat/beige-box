@@ -46,7 +46,7 @@ static uint32 p;
 static int slot_rom_size = 0;
 
 // Beige Box: Mac addresses of the screen resizing routines
-uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0;
+uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
 
 
 /*
@@ -402,6 +402,27 @@ bool InstallSlotROM(void)
 	Word(0xaa47);						// _SetDeskCPat (also repaints the desktop)
 	Word(0x4e75);						// rts
 
+	// Beige Box: turn the alert volume down if it's at its maximum
+	uint32 alertVolumeProc = p;			// d3 = new volume; returns d0 = OSErr, d2 = volume before
+	Word(0x598f);						// subq.l #4,sp         volume
+	Word(0x204f);						// movea.l sp,a0
+	Word(0x558f);						// subq.l #2,sp         OSErr result
+	Word(0x2f08);						// move.l a0,-(sp)      &volume
+	Word(0x203c); Long(0x02240018);		// move.l #$02240018,d0 GetSysBeepVolume
+	Word(0xa800);						// _SoundDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x241f);						// move.l (sp)+,d2
+	Word(0x4a40);						// tst.w d0
+	Word(0x6616);						// bne.s done
+	Word(0x0c82); Long(0x01000100);		// cmpi.l #$01000100,d2 (left and right, $0100 = maximum)
+	Word(0x650e);						// bcs.s done
+	Word(0x558f);						// subq.l #2,sp         OSErr result
+	Word(0x2f03);						// move.l d3,-(sp)
+	Word(0x203c); Long(0x02280018);		// move.l #$02280018,d0 SetSysBeepVolume
+	Word(0xa800);						// _SoundDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x4e75);						// done: rts
+
 	vidDrvrDir = p;						// Driver directory
 	Offs(0x02, videoDrvr);				// sMacOS68020
 	EndOfList();
@@ -538,6 +559,7 @@ bool InstallSlotROM(void)
 	SlotROMNewDeskProc = ROMBaseMac + ROMSize - slot_rom_size + newDeskProc;
 	SlotROMCopyDeskProc = ROMBaseMac + ROMSize - slot_rom_size + copyDeskProc;
 	SlotROMSetDeskProc = ROMBaseMac + ROMSize - slot_rom_size + setDeskProc;
+	SlotROMAlertVolumeProc = ROMBaseMac + ROMSize - slot_rom_size + alertVolumeProc;
 
 	// Calculate checksum
 	ChecksumSlotROM();

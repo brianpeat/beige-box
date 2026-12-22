@@ -60,6 +60,7 @@ prefs_desc common_prefs_items[] = {
 	{"nocdrom", TYPE_BOOLEAN, false,  "don't install CD-ROM driver"},
 	{"sccemul", TYPE_BOOLEAN, false,  "emulate the SCC serial chip for software that bypasses the serial driver (MIDI)"},
 	{"nosound", TYPE_BOOLEAN, false,  "don't enable sound output"},
+	{"alertvolume", TYPE_INT32, false, "volume of the alert sound in percent, unless set in the Sound control panel"},
 	{"noclipconversion", TYPE_BOOLEAN, false, "don't convert clipboard contents"},
 	{"nogui", TYPE_BOOLEAN, false,    "disable GUI"},
 	{"jit", TYPE_BOOLEAN, false,         "enable JIT compiler"},
@@ -116,6 +117,7 @@ void AddPrefsDefaults(void)
 	PrefsAddBool("nocdrom", false);
 	PrefsAddBool("sccemul", true);
 	PrefsAddBool("nosound", false);
+	PrefsAddInt32("alertvolume", 25);
 	PrefsAddBool("noclipconversion", false);
 	PrefsAddBool("nogui", false);
 	

@@ -34,6 +34,7 @@
 #include "cpu_emulation.h"
 #include "main.h"
 #include "macos_util.h"
+#include "prefs.h"
 #include "slot_rom.h"
 #include "video.h"
 #include "video_defs.h"
@@ -996,6 +997,7 @@ static const uint32 DeskCPat = 0xcd8;
 static int pending_depth = -1;					// Color depth to switch to (-1 = keep)
 static volatile int pending_desktop = DESKTOP_KEEP;
 static uint32 key_pattern = 0;					// What DeskCPat holds while our pattern is in use
+static bool alert_volume_set = false;
 static uint32 normal_pattern = 0;				// Copy of the old Mac's own desktop pattern while ours is in use (PixPatHandle)
 
 void VideoRequestResolution(uint32 resolution_id)
@@ -1019,6 +1021,30 @@ void VideoGuestReset(void)
 	resize_installed = false;
 	pending_desktop = DESKTOP_KEEP;
 	key_pattern = normal_pattern = 0;
+	alert_volume_set = false;
+}
+
+// Is it time to see to the alert volume? That needs Sound Manager 3, which System
+// 7.5 and later have, and a program running (CurApName).
+static bool alert_volume_pending(void)
+{
+	const uint8 name_length = ReadMacInt8(0x910);
+	return !alert_volume_set && name_length > 0 && name_length < 32 &&
+		ReadMacInt16(0x15a) >= 0x0750 && SlotROMAlertVolumeProc != 0;
+}
+
+// The old Mac beeps at full volume unless told otherwise, which is very loud next
+// to everything else. Leave it alone if it's been turned down there.
+static void set_alert_volume(M68kRegisters *r)
+{
+	alert_volume_set = true;
+	const int percent = PrefsFindInt32("alertvolume");
+	if (percent < 0 || percent >= 100 || PrefsFindBool("nosound"))
+		return;
+	M68kRegisters q = *r;
+	const uint32 volume = 0x0100 * percent / 100;
+	q.d[3] = volume << 16 | volume;
+	Execute68k(SlotROMAlertVolumeProc, &q);
 }
 
 // Put the see-through or the normal desktop pattern in place (called at event time)
@@ -1056,7 +1082,7 @@ static void change_desktop(M68kRegisters *r, int desktop)
 void VideoResizeTick(void)
 {
 	resize_calls = 0;
-	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP) || SlotROMResizeFilter == 0)
+	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending()) || SlotROMResizeFilter == 0)
 		return;
 	if (resize_installed && ++resize_quiet_ticks < 120)
 		return;
@@ -1082,6 +1108,12 @@ void VideoGNEFilter(M68kRegisters *r)
 
 	if (resize_busy || VideoMonitors.empty())
 		return;
+
+	if (alert_volume_pending()) {
+		resize_busy = true;
+		set_alert_volume(r);
+		resize_busy = false;
+	}
 
 	// Change the desktop first: switching the size then redraws everything
 	int desktop = pending_desktop;
