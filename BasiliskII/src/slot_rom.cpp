@@ -34,6 +34,7 @@
 #include "emul_op.h"
 #include "version.h"
 #include "slot_rom.h"
+#include "modern_look.h"
 
 
 // Temporary buffer for slot ROM
@@ -47,7 +48,7 @@ static int slot_rom_size = 0;
 
 // Beige Box: Mac addresses of the screen resizing routines
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
-uint32 SlotROMWindowProc = 0;
+uint32 SlotROMLookProcs[LOOK_KINDS];
 uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0, SlotROMOpenDriveProc = 0, SlotROMFinderProc = 0;
 uint32 SlotROMLaunchDone = 0, SlotROMTempMaxMemProc = 0, SlotROMTempNewHandleProc = 0, SlotROMTempHandleProc = 0;
 
@@ -504,21 +505,81 @@ bool InstallSlotROM(void)
 	Word(0x301f);						// move.w (sp)+,d0
 	Word(0x4e75);						// rts
 
-	// Beige Box: around the window routine (see modern_look.cpp). Called by a jsr in its
-	// first 6 bytes; the original starts 12 bytes in
-	uint32 windowProc = p;
+	// Beige Box: around the routines that draw windows and controls (see modern_look.cpp).
+	// Called by a jsr in their first 6 bytes; the original starts 12 bytes in. If the first
+	// call leaves something in d0, the original isn't needed. The parameters are
+	// variant (word), window or control (long), message (word), param (long)
+	uint32 lookProcs[LOOK_KINDS];
+	// The one for tool windows has no header; these are the two instructions a jsr and a nop replace
+	const uint32 paletteStart = p;
+	Word(0x4e56); Word(0xffa4);				// link a6,#-92
+	Word(0x48e7); Word(0x1318);				// movem.l d3/d6-d7/a3-a4,-(sp)
+	Word(0x4ee8); Word(0x0002);				// jmp 2(a0)
+	for (int kind = 0; kind < LOOK_MENU; kind++) {
+		lookProcs[kind] = p;
+		Word(0x205f);						// movea.l (sp)+,a0
+		Word(0x7000 | kind);				// moveq #kind,d0
+		Word(M68K_EMUL_OP_BEIGEBOX_WINDOW);
+		Word(0x4a40);						// tst.w d0
+		Word(0x661e);						// bne.s done
+		Word(0x42a7);						// clr.l -(sp)          result
+		Word(0x3f2f); Word(0x0012);			// move.w 18(sp),-(sp)  variant
+		Word(0x2f2f); Word(0x0010);			// move.l 16(sp),-(sp)  window
+		Word(0x3f2f); Word(0x0012);			// move.w 18(sp),-(sp)  message
+		Word(0x2f2f); Word(0x0010);			// move.l 16(sp),-(sp)  param
+		if (kind == LOOK_PALETTE) {
+			Word(0x6100); Word(paletteStart - p);	// bsr.w paletteStart
+		} else {
+			Word(0x4ea8); Word(0x0006);		// jsr 6(a0)
+		}
+		Word(0x2f5f); Word(0x0010);			// move.l (sp)+,16(sp)  result
+		Word(0x7000 | kind);				// moveq #kind,d0
+		Word(M68K_EMUL_OP_BEIGEBOX_WINDOWED);
+		Word(0x205f);						// done: movea.l (sp)+,a0  return address
+		Word(0x4fef); Word(0x000c);			// lea 12(sp),sp        drop the parameters
+		Word(0x4ed0);						// jmp (a0)
+	}
+
+	// The same for menus: message (word), menu, rectangle, point, item (longs), no result
+	lookProcs[LOOK_MENU] = p;
 	Word(0x205f);						// movea.l (sp)+,a0
-	Word(M68K_EMUL_OP_BEIGEBOX_WINDOW);
-	Word(0x42a7);						// clr.l -(sp)          result
-	Word(0x3f2f); Word(0x0012);			// move.w 18(sp),-(sp)  variant
-	Word(0x2f2f); Word(0x0010);			// move.l 16(sp),-(sp)  window
-	Word(0x3f2f); Word(0x0012);			// move.w 18(sp),-(sp)  message
-	Word(0x2f2f); Word(0x0010);			// move.l 16(sp),-(sp)  param
+	Word(0x3f2f); Word(0x0014);			// move.w 20(sp),-(sp)
+	for (int i = 0; i < 4; i++) {
+		Word(0x2f2f); Word(0x0012);		// move.l 18(sp),-(sp)
+	}
 	Word(0x4ea8); Word(0x0006);			// jsr 6(a0)
-	Word(0x2f5f); Word(0x0010);			// move.l (sp)+,16(sp)  result
+	Word(0x7000 | LOOK_MENU);			// moveq #kind,d0
 	Word(M68K_EMUL_OP_BEIGEBOX_WINDOWED);
-	Word(0x205f);						// movea.l (sp)+,a0     return address
-	Word(0x4fef); Word(0x000c);			// lea 12(sp),sp        drop the parameters
+	Word(0x205f);						// movea.l (sp)+,a0
+	Word(0x4fef); Word(0x0012);			// lea 18(sp),sp
+	Word(0x4ed0);						// jmp (a0)
+
+	// The menu bar: selector, message, parameter 1 (words), parameter 2, result (longs)
+	lookProcs[LOOK_MENU_BAR] = p;
+	Word(0x205f);						// movea.l (sp)+,a0
+	Word(0x42a7);						// clr.l -(sp)
+	for (int i = 0; i < 3; i++) {
+		Word(0x3f2f); Word(0x0010);		// move.w 16(sp),-(sp)
+	}
+	Word(0x2f2f); Word(0x000e);			// move.l 14(sp),-(sp)
+	Word(0x4ea8); Word(0x0006);			// jsr 6(a0)
+	Word(0x2f5f); Word(0x000e);			// move.l (sp)+,14(sp)
+	Word(0x7000 | LOOK_MENU_BAR);		// moveq #kind,d0
+	Word(M68K_EMUL_OP_BEIGEBOX_WINDOWED);
+	Word(0x205f);						// movea.l (sp)+,a0
+	Word(0x4fef); Word(0x000a);			// lea 10(sp),sp
+	Word(0x4ed0);						// jmp (a0)
+
+	// In front of FrameRoundRect, which draws the ring around a default button. The
+	// original's address comes back in a0
+	lookProcs[LOOK_RING] = p;
+	Word(0x7000 | LOOK_RING);			// moveq #kind,d0
+	Word(M68K_EMUL_OP_BEIGEBOX_WINDOW);
+	Word(0x4a40);						// tst.w d0
+	Word(0x6602);						// bne.s done
+	Word(0x4ed0);						// jmp (a0)
+	Word(0x205f);						// done: movea.l (sp)+,a0
+	Word(0x508f);						// addq.l #8,sp
 	Word(0x4ed0);						// jmp (a0)
 
 	// Beige Box: bring the Finder to the front. a2 = cleared block with 0: process
@@ -750,7 +811,8 @@ bool InstallSlotROM(void)
 	SlotROMCopyDeskProc = ROMBaseMac + ROMSize - slot_rom_size + copyDeskProc;
 	SlotROMSetDeskProc = ROMBaseMac + ROMSize - slot_rom_size + setDeskProc;
 	SlotROMAlertVolumeProc = ROMBaseMac + ROMSize - slot_rom_size + alertVolumeProc;
-	SlotROMWindowProc = ROMBaseMac + ROMSize - slot_rom_size + windowProc;
+	for (int kind = 0; kind < LOOK_KINDS; kind++)
+		SlotROMLookProcs[kind] = ROMBaseMac + ROMSize - slot_rom_size + lookProcs[kind];
 	SlotROMTrackControl = ROMBaseMac + ROMSize - slot_rom_size + trackControl;
 	SlotROMGetMouse = ROMBaseMac + ROMSize - slot_rom_size + getMouse;
 	SlotROMOpenDriveProc = ROMBaseMac + ROMSize - slot_rom_size + openDriveProc;

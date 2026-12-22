@@ -369,20 +369,25 @@ connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
 
 ### A modern look (optional)
 
-**View > OS X Windows** gives the old Mac's windows round red and green buttons at the
-left, a light title bar and rounded corners. Choose **Only in Coherence** to keep the
-original look in the normal window, or **Always**. It's off at first, needs nothing
-installed on the old Mac, and switches at once with windows open. The green button
-zooms the window; a window only gets the buttons it had before.
+**View > OS X Windows** gives the old Mac a look closer to today's macOS: round red and
+green buttons at the left of a light title bar, rounded corners, blue default buttons,
+checkboxes and menu highlights, and slim scroll bars. Choose **Only in Coherence** to keep
+the original look in the normal window, or **Always**. It's off at first, needs nothing
+installed on the old Mac, and switches at once with windows open. The green button zooms
+the window; a window only gets the buttons it had before.
 
-It covers windows with a normal title bar. Dialogs, small tool windows, buttons, scroll
-bars and menus still have the original look. Beige Box draws the title bars in place of the
-system's own window code (WDEF 0), which still does everything else, so programs notice
-nothing. Programs with their own window code are left alone, and so are windows that
-a theme program like Kaleidoscope draws. Tested in 7.6.1 with the Finder, SimpleText and
-Deluxe Music 2.5.
+It covers what the system draws: windows, dialogs, tool windows, buttons, checkboxes, radio
+buttons, scroll bars, pop-up menus and menus. What a program draws itself stays as it is,
+like the arrows in the Memory control panel, and so do text, icons, plain boxes and the
+round windows of old desk accessories like the Calculator. Controls and menus need 256
+colors or more.
 
-**Kaleidoscope** goes further. Kaleidoscope 2.3.1 is a shareware control panel that redraws the windows, menus and
+Beige Box draws these in place of the system's own code (WDEF 0 and 124, CDEF 0, 1 and 63,
+MDEF 0, MBDF 0), which still decides where things are and what a click does, so programs
+notice nothing. Anything a theme program like Kaleidoscope draws is left alone. Tested in
+7.6.1 with the Finder, SimpleText, Find File, control panels and Deluxe Music 2.5.
+
+**Kaleidoscope** is another way, with many themes. Kaleidoscope 2.3.1 is a shareware control panel that redraws the windows, menus and
 buttons of the old Mac with themes. It isn't included here, but a theme for it is:
 `BeigeBox/Theme/Beige Box Modern.bin`, with round red, yellow and green buttons at the
 left of the title bar, rounded corners, light gray windows and blue highlights.

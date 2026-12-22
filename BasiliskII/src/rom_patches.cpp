@@ -38,6 +38,7 @@
 #endif
 
 #include "rom_patches.h"
+#include "modern_look.h"
 #include "scc.h"
 #include "via.h"
 
@@ -757,6 +758,9 @@ void InstallDrivers(uint32 pb)
 		r.a[0] = pb;
 		Execute68kTrap(0xa000, &r);		// Open()
 	}
+
+	// Before programs get their own trap tables
+	ModernLookInstall();
 }
 
 

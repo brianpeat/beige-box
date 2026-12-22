@@ -611,12 +611,12 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			LowLaunchDone(r);
 			break;
 
-		case M68K_EMUL_OP_BEIGEBOX_WINDOW:	// Beige Box: before the window routine (OS X look)
+		case M68K_EMUL_OP_BEIGEBOX_WINDOW:	// Beige Box: before a drawing routine (OS X look)
 			ModernLookBefore(r);
 			break;
 
-		case M68K_EMUL_OP_BEIGEBOX_WINDOWED:	// Beige Box: after the window routine
-			ModernLookWindow(r);
+		case M68K_EMUL_OP_BEIGEBOX_WINDOWED:	// Beige Box: after a drawing routine
+			ModernLookAfter(r);
 			break;
 
 		case M68K_EMUL_OP_IDLE_TIME:	// SynchIdleTime() patch
