@@ -40,7 +40,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
 | Resizing the window resizes the old Mac's screen | Works (tested wider and narrower in the Finder) |
-| Coherence: the old Mac's windows on your desktop | Works in the Finder and SimpleText; experimental |
+| Coherence: the old Mac's windows on your desktop | Works in the Finder, SimpleText and Deluxe Music; experimental |
 | Web proxy for old browsers | Works with iCab 2.9.9 (68k) on System 7.6.1 |
 | Launcher with several machines | Works |
 | Disk browser (HFS images on the host) | Works; read-only copy while a running Mac uses the disk |
@@ -256,6 +256,8 @@ normal window, at the size and place it had.
   of colors. That needs System 7.5 or later (the Display Manager).
 - Its windows move in front of or behind your Mac's windows as one group.
 - Programs that cover the whole screen with their own backdrop hide your desktop.
+- The old Mac's windows and menus cast soft shadows, like your Mac's own.
+- For a look closer to today's macOS, see [A modern look](#a-modern-look-optional).
 - The old Mac's drives get icons on your desktop, in the bottom left corner until
   you drag them elsewhere. Double-click a disk to look through it in the disk
   browser (a read-only copy, because the old Mac is using it), or the shared folder
@@ -275,6 +277,32 @@ versions of Basilisk II.
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
 
+### A modern look (optional)
+
+Kaleidoscope 2.3.1 is a shareware control panel that redraws the windows, menus and
+buttons of the old Mac with themes. It isn't included here, but a theme for it is:
+`BeigeBox/Theme/Beige Box Modern.bin`, with round red, yellow and green buttons at the
+left of the title bar, rounded corners, light gray windows and blue highlights.
+
+1. Install Kaleidoscope on the old Mac and restart it.
+2. Drop the theme file on the old Mac's window, decode it there with StuffIt Expander
+   (it's MacBinary), and put the result in `Kaleidoscope Goodies/Kaleidoscope Schemes`
+   on the hard disk.
+3. Choose it under **Kaleidoscope Schemes** in the Apple menu.
+
+The yellow button rolls the window up. Menus keep a black shadow on the right, which
+System 7 draws itself. Tested in 7.6.1 with the Finder, SimpleText and Deluxe Music 2.5.
+
+`python3 BeigeBox/Theme/make_theme.py <output.bin>` makes the theme file (needs Pillow).
+Other themes work as well, for example Aqua III and iAqua.
+
+### The alert sound
+
+The old Mac beeps at full volume unless told otherwise, so Beige Box turns only the
+alert sound down to 25% when it starts. Set your own level in the **Sound** control
+panel, under Alert Sounds; it's kept, unless it's all the way up. For that, use
+`alertvolume 100` (see below). This needs System 7.5 or later.
+
 ### Editing `prefs` by hand
 
 Each machine's `prefs` file is a Basilisk II prefs file. The settings window keeps any lines it does not manage, so you can add other
@@ -286,6 +314,7 @@ Basilisk II settings by hand.
 | `serialb midi` | Printer port is a MIDI port named "Midi Mac Printer Port" |
 | `seriala midi:My Name` | Same, with a port name of your choice |
 | `sccemul false` | Turn off serial chip emulation (driver-only bridging) |
+| `alertvolume 25` | Volume of the alert sound in percent, if the old Mac has it at its maximum (100 = leave it alone) |
 | `ramsize 14680064` | 14 MB, the most that is safe for older programs |
 
 The rest of the file uses Basilisk II's usual settings; see `BasiliskII/README`.
