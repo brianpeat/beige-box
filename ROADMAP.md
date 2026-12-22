@@ -48,10 +48,8 @@ Agreed order for the next steps: 21, 22, then 23 with printing (10).
 
 ## Printing
 
-9. **Printing to PDF with no code:** install PrintToPDF (already on the Shared
-   disk) and save its PDFs to the Shared disk.
-10. **Printer driver to PDF:** print through the printer port and get a PDF on the
-    host (PostScript converted with Ghostscript).
+10. **Printing without a driver to install:** a printer driver of our own, or the
+    printer port as an ImageWriter or StyleWriter.
 
 ## Feeling like a Mac app
 
@@ -104,3 +102,5 @@ Agreed order for the next steps: 21, 22, then 23 with printing (10).
 - Disks mounted while running are let go when the old Mac restarts.
 - The web proxy limits pictures on Macs with little memory, so iCab doesn't crash.
 - Snapshots of a machine's disks, settings and PRAM, to go back to (was 5).
+- Printing: the old Mac's documents become PDFs or go to the host's printers, from
+  PrintToPDF or LaserWriter 8 through a Print folder on the Shared disk.

@@ -44,6 +44,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Web proxy for old browsers | Works with iCab 2.9.9 (68k) on System 7.6.1 |
 | Launcher with several machines | Works |
 | Disk browser (HFS images on the host) | Works; read-only copy while a running Mac uses the disk |
+| Printing to a PDF or a printer on the host | PDFs work from SimpleText and Deluxe Music on System 7.6.1; not yet tried on a real printer |
 | Apps that use the Serial Driver instead of the chip | Bridged too (not widely tested) |
 | Real serial devices through a USB serial adapter | Tested with a simulated adapter only |
 | OMS, MIDI Manager, FreeMIDI | Not tested yet |
@@ -79,7 +80,8 @@ program sets, including MIDI's 31,250 baud.
   programs below 16 MB**.
 - **MIDI interface clock.** Programs that ask for the interface clock speed can be
   left at 1 MHz; Beige Box always runs at MIDI speed.
-- **Printing** is not supported yet.
+- **Printing** needs a printer driver in the old Mac that saves files; see *Printing*.
+  Drivers for printers on the modem or printer port don't reach the host's printers.
 - **USB serial adapters.** LocalTalk needs speeds and a signal that these adapters can't
   make, so AppleTalk over the ports doesn't work. The chip doesn't report the handshake
   lines to programs that read them directly; the Serial Driver does.
@@ -334,6 +336,45 @@ which is almost always right away. Sizes: 512×384, 640×480, 800×600, 832×624
 1024×768, 1152×870, 1280×960, 1280×1024, 1440×900, 1600×1200, 1680×1050,
 1920×1080 and 1920×1200, up to your display's size.
 
+### Printing
+
+What the old Mac prints can become a PDF, open this Mac's print window, or go straight
+to one of its printers. Choose which in the **Printing** menu.
+
+Beige Box makes a folder called **Print** on the Shared disk. The old Mac's printer driver
+saves documents there, and Beige Box takes them from it as soon as they're complete. The
+PDFs are kept in `Print/Finished`.
+
+**With PrintToPDF** (free, by James W. Walker; not included):
+
+1. Put PrintToPDF in the Extensions folder, restart, and choose it in the Chooser.
+2. In any program, choose Print, then **Preferences**, **Output**, **Specified Folder**, and
+   set the Print folder.
+3. For music and symbol fonts, check them under **Fonts**, so that they're drawn as pictures.
+   In Deluxe Music 2.5 these are DMCS GuitarFret, DMCS Screen Font and Sonata.
+
+After that, just print. PrintToPDF uses the standard PDF fonts instead of the old Mac's own.
+Pages with fonts that are drawn as pictures are slow: about half a minute for a page of music.
+
+**With Apple's LaserWriter 8** (part of the system):
+
+1. Choose LaserWriter 8 in the Chooser. It turns AppleTalk on; you can make it inactive again
+   in the same window, which leaves the printer port to MIDI.
+2. When you print, choose **File** as the destination, save in the Print folder, and set
+   **Font Inclusion** to **All**.
+
+This makes PostScript, with the old Mac's real fonts. PostScript printers get it as it is.
+For PDFs and other printers, the host needs [Ghostscript](https://www.ghostscript.com)
+(`brew install ghostscript`), because macOS no longer reads PostScript. Without it, the file
+is kept in `Print/Finished`.
+
+It's much faster than PrintToPDF, and fine for text. For music, use PrintToPDF: Deluxe Music
+comes with a screen version of the Sonata font only, and without its PostScript version the
+notes come out as letters.
+
+Some programs, like Deluxe Music, print each page as a document of its own. Beige Box waits
+until they have finished, and joins the pages.
+
 ### USB serial adapters
 
 A Mac port can be a real serial port: in the machine's settings, under **Communication**,
@@ -480,6 +521,9 @@ Snapshots, on made-up machines in a temporary folder:
 
 ```
 sh tests/snapshot_test.sh
+
+# Printing: joining, saving and converting; nothing goes to a real printer
+sh tests/print_job_test.sh
 ```
 
 ## License

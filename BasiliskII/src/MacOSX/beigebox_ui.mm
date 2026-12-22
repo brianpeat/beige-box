@@ -37,6 +37,7 @@
 #include "drive_icons.h"
 #include "modern_look.h"
 #include "sticky_menus.h"
+#include "host_printing.h"
 
 static NSString *prefs_file = nil;
 static NSWindow *emulator_window = nil;
@@ -371,6 +372,7 @@ void BeigeBoxLookTick(bool coherence)
 		ModernLookSet(look == LOOK_ALWAYS || (look == LOOK_COHERENCE && coherence));
 		StickyMenusSet(menus_stay_open());
 	}
+	HostPrintingTick(ExtFSRootPath());
 }
 
 
@@ -669,6 +671,10 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];
+
+			top = [[NSMenuItem alloc] initWithTitle:@"Printing" action:nil keyEquivalent:@""];
+			top.submenu = HostPrintingMenu();
+			[main_menu insertItem:top atIndex:MIN((NSInteger)3, [main_menu numberOfItems])];
 		}
 	}
 

@@ -780,6 +780,12 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 
+if args.count >= 2, args[1] == "--print-job" {
+    if args.count > 2, args[2] == "printer" { app.setActivationPolicy(.accessory) }
+    buildMenus(launcher: nil)
+    app.finishLaunching()
+    PrintJob.main(Array(args.dropFirst(2)))
+}
 if args.count >= 2, !args[1].hasPrefix("-") {
     // Edit one prefs file (from a running Beige Box's Settings… or first-run setup)
     var startApp: String? = nil

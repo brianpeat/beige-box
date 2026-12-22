@@ -53,7 +53,7 @@ XPLAT_SRCS = ../CrossPlatform/vm_alloc.cpp ../CrossPlatform/sigsegv.cpp ../Cross
 
 ## Files
 SRCS = ../main.cpp ../prefs.cpp ../prefs_items.cpp \
-    sys_unix.cpp ../rom_patches.cpp ../slot_rom.cpp ../scroll_wheel.cpp ../low_launch.cpp ../modern_look.cpp ../sticky_menus.cpp ../rsrc_patches.cpp \
+    sys_unix.cpp ../rom_patches.cpp ../slot_rom.cpp ../scroll_wheel.cpp ../low_launch.cpp ../modern_look.cpp ../sticky_menus.cpp ../guest_printing.cpp ../rsrc_patches.cpp \
     ../emul_op.cpp ../macos_util.cpp ../xpram.cpp xpram_unix.cpp ../timer.cpp \
     timer_unix.cpp ../adb.cpp ../serial.cpp serial_link.cpp ../scc.cpp ../via.cpp ../ether.cpp \
     ../sony.cpp ../disk.cpp ../cdrom.cpp ../scsi.cpp ../video.cpp ../guest_drives.cpp \
