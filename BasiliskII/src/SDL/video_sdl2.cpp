@@ -107,7 +107,8 @@ static vector<uint8> coherence_mask;			// For each pixel: is there something of 
 static const int COHERENCE_FIRST_ID = 0x8e;		// Resolutions that fill each display
 static const int COHERENCE_MAX_DISPLAYS = 6;
 static void coherence_find_gap(SDL_Rect &r);
-static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_pitch, const SDL_Rect &r);
+static void coherence_render(SDL_Rect &r);
+static void coherence_copy(uint8 *dst, int dst_pitch, const SDL_Rect &r);
 #endif
 
 // Display types
@@ -1036,8 +1037,11 @@ static int present_sdl_video()
 	UNLOCK_PALETTE; // passed potential deadlock, can unlock palette
 	
 #ifdef BEIGEBOX_RESIZE
-	if (coherence_state == COHERENCE_ON && host_surface == guest_surface)
+	const bool see_through = coherence_state == COHERENCE_ON && host_surface == guest_surface;
+	if (see_through) {
 		coherence_find_gap(sdl_update_video_rect);
+		coherence_render(sdl_update_video_rect);
+	}
 #endif
 
     // Update the host OS' texture
@@ -1052,8 +1056,8 @@ static int present_sdl_video()
 		return -1;
 	}
 #ifdef BEIGEBOX_RESIZE
-	if (coherence_state == COHERENCE_ON && host_surface == guest_surface)
-		coherence_copy(dstPixels, dstPitch, srcPixels, host_surface->pitch, sdl_update_video_rect);
+	if (see_through)
+		coherence_copy(dstPixels, dstPitch, sdl_update_video_rect);
 	else
 #endif
 	for (int y = 0; y < sdl_update_video_rect.h; y++) {
@@ -2010,6 +2014,7 @@ static SDL_Rect coherence_cursor(void)
 
 static int menu_bar_height = 0;					// 0 = nothing to cut
 static int gap_left = 0, gap_right = 0;			// The part cut out: gap_left <= x < gap_right
+static uint32 menu_bar_outline = 0xff;			// Color for the cut edges: that of the line along the bottom
 static vector<uint8> menu_bar_columns;			// For each column: is there something in the menu bar?
 static const int MENU_BAR_PADDING = 12;
 static const int MENU_BAR_CORNER = 6;
@@ -2031,18 +2036,21 @@ static void coherence_find_gap(SDL_Rect &r)
 	if (height < 12 || height > 64)
 		return;
 	if (menu_bar_columns.size() != (size_t)w)
-		menu_bar_columns.assign(w, 0);
+		menu_bar_columns.assign(w, 1);	// (Until the cursor has moved away)
 
-	// Leave out the line along the bottom. Columns under the cursor stay as they were.
+	// A column is empty if it looks like the one before it, whatever the menu bar's
+	// background (themes can have stripes). Leave out the line along the bottom.
+	// Columns under the cursor stay as they were.
 	const SDL_Rect cursor = coherence_cursor();
-	const uint32 white = 0xffffff00;
 	const uint8 *base = (const uint8 *)host_surface->pixels;
 	for (int x = 0; x < w; x++) {
-		if (cursor.y < height && x >= cursor.x && x < cursor.x + cursor.w)
+		if (cursor.y < height && x >= cursor.x && x <= cursor.x + cursor.w)
 			continue;
 		bool used = false;
-		for (int y = 0; y < height - 1 && !used; y++)
-			used = (((const uint32 *)(base + y * host_surface->pitch))[x] & 0xffffff00) != white;
+		for (int y = 0; x > 0 && y < height - 1 && !used; y++) {
+			const uint32 *row = (const uint32 *)(base + y * host_surface->pitch);
+			used = (row[x] & 0xffffff00) != (row[x - 1] & 0xffffff00);
+		}
 		menu_bar_columns[x] = used;
 	}
 
@@ -2063,6 +2071,9 @@ static void coherence_find_gap(SDL_Rect &r)
 	menu_bar_height = height;
 	gap_left = left;
 	gap_right = right;
+	const bool cursor_at_left = cursor.x <= left && cursor.x + cursor.w > left;
+	const uint32 *line = (const uint32 *)(base + (height - 1) * host_surface->pitch);
+	menu_bar_outline = line[cursor_at_left ? right - 1 : left] | 0xff;
 }
 
 // Is this pixel of the menu bar left in place? (The two cut ends have rounded corners.)
@@ -2081,22 +2092,126 @@ static void coherence_cut_menu_bar(uint32 *d, int y, const SDL_Rect &cursor)
 {
 	const int from = std::max(gap_left - 8, 0), to = std::min(gap_right + 8, (int)drv->mode.x);
 	const bool cursor_row = y >= cursor.y && y < cursor.y + cursor.h && y < menu_bar_height - 1;
+	const bool cursor_at_left = cursor.x <= gap_left && cursor.x + cursor.w > gap_left;
+	const uint32 background = d[cursor_at_left ? gap_right - 1 : gap_left];
 	for (int x = from; x < to; x++) {
 		if (in_menu_bar(x, y)) {
 			if (!in_menu_bar(x + 1, y) || !in_menu_bar(x - 1, y) || !in_menu_bar(x, y + 1))
-				d[x] = 0x000000ff;		// Black outline
-		} else if (!(cursor_row && x >= cursor.x && x < cursor.x + cursor.w && d[x] != 0xffffffff))
+				d[x] = menu_bar_outline;
+		} else if (!(cursor_row && x >= cursor.x && x < cursor.x + cursor.w && d[x] != background))
 			d[x] = 0;					// Still show the cursor, for when a menu is held open
 	}
 }
 
-// Copy part of the frame buffer to the texture, with the key color see-through.
+/*
+ *  Soft shadows around everything of the old Mac's: the mask, moved down a bit
+ *  and blurred (twice with a box, both ways).
+ */
+
+static vector<uint32> coherence_pixels;			// The picture, with the key color see-through
+static vector<uint8> coherence_shadow;			// How dark the shadow is at each pixel
+static const int SHADOW_BLUR = 8;				// Half the width of the box
+static const int SHADOW_REACH = 2 * SHADOW_BLUR;
+static const int SHADOW_DROP = 6;
+static const int SHADOW_DARKNESS = 115;			// Of 255, under the middle of a window
+
+// Work out the shadow in part of the screen
+static void coherence_cast_shadow(const SDL_Rect &r)
+{
+	const int w = drv->mode.x, h = drv->mode.y;
+	const int box = 2 * SHADOW_BLUR + 1;
+
+	// Across: from the mask to "across", which has SHADOW_REACH more rows at both ends
+	const int rows = r.h + 2 * SHADOW_REACH;
+	vector<uint32> across((size_t)rows * r.w, 0);
+	vector<uint32> in(r.w + 2 * SHADOW_REACH), once(r.w + SHADOW_REACH);
+	for (int i = 0; i < rows; i++) {
+		const int y = r.y - SHADOW_REACH - SHADOW_DROP + i;
+		if (y < 0 || y >= h)
+			continue;
+		const uint8 *mask = &coherence_mask[(size_t)y * w];
+		for (int x = 0; x < (int)in.size(); x++) {
+			const int from = r.x - SHADOW_REACH + x;
+			in[x] = from >= 0 && from < w ? mask[from] : 0;
+		}
+		uint32 sum = 0;
+		for (int x = 0; x < (int)in.size(); x++) {
+			sum += in[x];
+			if (x >= box - 1) {
+				once[x - (box - 1)] = sum;
+				sum -= in[x - (box - 1)];
+			}
+		}
+		uint32 *out = &across[(size_t)i * r.w];
+		sum = 0;
+		for (int x = 0; x < (int)once.size(); x++) {
+			sum += once[x];
+			if (x >= box - 1) {
+				out[x - (box - 1)] = sum;
+				sum -= once[x - (box - 1)];
+			}
+		}
+	}
+
+	// Down: the same, a row at a time
+	vector<uint32> down((size_t)(r.h + SHADOW_REACH) * r.w), sum(r.w, 0);
+	for (int i = 0; i < rows; i++) {
+		const uint32 *add = &across[(size_t)i * r.w];
+		for (int x = 0; x < r.w; x++)
+			sum[x] += add[x];
+		if (i < box - 1)
+			continue;
+		uint32 *out = &down[(size_t)(i - (box - 1)) * r.w];
+		const uint32 *sub = &across[(size_t)(i - (box - 1)) * r.w];
+		for (int x = 0; x < r.w; x++) {
+			out[x] = sum[x];
+			sum[x] -= sub[x];
+		}
+	}
+	const uint32 full = box * box * box * box;
+	std::fill(sum.begin(), sum.end(), 0);
+	for (int i = 0; i < r.h + SHADOW_REACH; i++) {
+		const uint32 *add = &down[(size_t)i * r.w];
+		for (int x = 0; x < r.w; x++)
+			sum[x] += add[x];
+		if (i < box - 1)
+			continue;
+		uint8 *out = &coherence_shadow[(size_t)(r.y + i - (box - 1)) * w + r.x];
+		const uint32 *sub = &down[(size_t)(i - (box - 1)) * r.w];
+		for (int x = 0; x < r.w; x++) {
+			out[x] = sum[x] * SHADOW_DARKNESS / full;
+			sum[x] -= sub[x];
+		}
+	}
+}
+
+// Copy part of the picture and its shadows to the texture
+static void coherence_copy(uint8 *dst, int dst_pitch, const SDL_Rect &r)
+{
+	const int w = drv->mode.x;
+	for (int y = r.y; y < r.y + r.h; y++) {
+		const uint32 *s = &coherence_pixels[(size_t)y * w + r.x];
+		const uint8 *shadow = &coherence_shadow[(size_t)y * w + r.x];
+		uint32 *d = (uint32 *)dst;
+		for (int x = 0; x < r.w; x++)
+			d[x] = s[x] ? s[x] : shadow[x];		// (Black, as see-through as the shadow is light)
+		dst += dst_pitch;
+	}
+}
+
+// Prepare part of the frame buffer for the texture, with the key color see-through.
 // A pixel is x, red, green, blue in memory; the texture takes x as its alpha.
-static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_pitch, const SDL_Rect &r)
+// If the outline of something changed, r grows to take in its shadow.
+static void coherence_render(SDL_Rect &r)
 {
 	const int w = drv->mode.x, h = drv->mode.y;
 	if (coherence_mask.size() != (size_t)w * h)
 		coherence_mask.assign((size_t)w * h, 1);
+	if (coherence_pixels.size() != (size_t)w * h) {
+		coherence_pixels.assign((size_t)w * h, 0);
+		coherence_shadow.assign((size_t)w * h, 0);
+	}
+	int left = w, top = h, right = 0, bottom = 0;	// Where the mask changed
 
 	// Leave the mask as it was under the old Mac's cursor, so we still know what's there
 	const SDL_Rect cursor = coherence_cursor();
@@ -2109,8 +2224,8 @@ static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_
 			GuestDesktopVisible(icons[i], desktop[i]);
 
 	for (int y = r.y; y < r.y + r.h; y++) {
-		const uint32 *s = (const uint32 *)src;
-		uint32 *d = (uint32 *)dst;
+		const uint32 *s = (const uint32 *)((const uint8 *)host_surface->pixels + y * host_surface->pitch) + r.x;
+		uint32 *d = &coherence_pixels[(size_t)y * w + r.x];
 		uint8 *mask = &coherence_mask[(size_t)y * w + r.x];
 		for (int x = 0; x < r.w; x++)
 			d[x] = (s[x] & 0xffffff00) == COHERENCE_KEY_PIXEL ? 0 : s[x] | 0xff;
@@ -2127,10 +2242,26 @@ static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_
 		}
 		const bool cursor_row = y >= cursor.y && y < cursor.y + cursor.h;
 		for (int x = 0; x < r.w; x++)
-			if (!cursor_row || r.x + x < cursor.x || r.x + x >= cursor.x + cursor.w)
-				mask[x] = d[x] != 0;
-		src += src_pitch;
-		dst += dst_pitch;
+			if (!cursor_row || r.x + x < cursor.x || r.x + x >= cursor.x + cursor.w) {
+				const uint8 used = d[x] != 0;
+				if (mask[x] == used)
+					continue;
+				mask[x] = used;
+				left = std::min(left, r.x + x);
+				right = std::max(right, r.x + x + 1);
+				top = std::min(top, y);
+				bottom = y + 1;
+			}
+	}
+
+	if (right > left) {
+		left = std::max(left - SHADOW_REACH, 0);
+		right = std::min(right + SHADOW_REACH, w);
+		top = std::max(top - SHADOW_REACH + SHADOW_DROP, 0);
+		bottom = std::min(bottom + SHADOW_REACH + SHADOW_DROP, h);
+		const SDL_Rect changed = {left, top, right - left, bottom - top};
+		coherence_cast_shadow(changed);
+		SDL_UnionRect(&r, &changed, &r);
 	}
 }
 
