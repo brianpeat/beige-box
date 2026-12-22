@@ -20,6 +20,8 @@
 
 #include "sysdeps.h"
 
+#include <string>
+
 #include "my_sdl.h"
 #if !SDL_VERSION_ATLEAST(3, 0, 0)
 
@@ -35,6 +37,10 @@
 
 #if defined(BINCUE)
 #include "bincue.h"
+#endif
+
+#if defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+#include "beigebox_ui.h"
 #endif
 
 
@@ -71,6 +77,23 @@ static void set_audio_status_format(void)
 	AudioStatus.channels = audio_channel_counts[audio_channel_count_index];
 }
 
+#if SDL_VERSION_ATLEAST(2,0,0)
+static SDL_AudioDeviceID audio_device = 0;
+
+// Name of the sound output to use, empty for the host's own choice
+static std::string sound_output(void)
+{
+	const char *pref = PrefsFindString("soundoutput");
+	if (pref && *pref)
+		return strcmp(pref, "system") ? pref : "";
+#if defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+	return BeigeBoxSoundOutput();
+#else
+	return "";
+#endif
+}
+#endif
+
 // Init SDL audio system
 static bool open_sdl_audio(void)
 {
@@ -100,7 +123,20 @@ static bool open_sdl_audio(void)
 	audio_spec.userdata = NULL;
 
 	// Open the audio device, forcing the desired format
+#if SDL_VERSION_ATLEAST(2,0,0)
+	const std::string output = sound_output();
+	SDL_AudioSpec obtained;
+	audio_device = output.empty() ? 0 : SDL_OpenAudioDevice(output.c_str(), 0, &audio_spec, &obtained, 0);
+	if (!output.empty() && audio_device == 0)
+		printf("Sound output \"%s\" is not available, using the system's\n", output.c_str());
+	if (audio_device == 0)
+		audio_device = SDL_OpenAudioDevice(NULL, 0, &audio_spec, &obtained, 0);
+	if (audio_device)
+		audio_spec = obtained;
+	if (audio_device == 0) {
+#else
 	if (SDL_OpenAudio(&audio_spec, NULL) < 0) {
+#endif
 		fprintf(stderr, "WARNING: Cannot open audio: %s\n", SDL_GetError());
 		return false;
 	}
@@ -126,7 +162,11 @@ static bool open_sdl_audio(void)
 #endif
 	printf("Using SDL/%s audio output\n", driver_name ? driver_name : "");
 	silence_byte = audio_spec.silence;
+#if SDL_VERSION_ATLEAST(2,0,0)
+	SDL_PauseAudioDevice(audio_device, 0);
+#else
 	SDL_PauseAudio(0);
+#endif
 
 	// Sound buffer size = 4096 frames
 	audio_frames_per_block = audio_spec.samples;
@@ -184,7 +224,13 @@ static void close_audio(void)
 #if defined(BINCUE)
 	CloseAudio_bincue();
 #endif
+#if SDL_VERSION_ATLEAST(2,0,0)
+	if (audio_device)
+		SDL_CloseAudioDevice(audio_device);
+	audio_device = 0;
+#else
 	SDL_CloseAudio();
+#endif
 	free(audio_mix_buf);
 	audio_mix_buf = NULL;
 	audio_open = false;
@@ -393,7 +439,8 @@ static int play_startup(void *arg) {
 	Uint32 wav_length;
 	if (SDL_LoadWAV("startup.wav", &wav_spec, &wav_buffer, &wav_length)) {
 		SDL_AudioSpec obtained;
-		SDL_AudioDeviceID deviceId = SDL_OpenAudioDevice(NULL, 0, &wav_spec, &obtained, 0);
+		const std::string output = sound_output();
+		SDL_AudioDeviceID deviceId = SDL_OpenAudioDevice(output.empty() ? NULL : output.c_str(), 0, &wav_spec, &obtained, 0);
 		if (deviceId) {
 			SDL_QueueAudio(deviceId, wav_buffer, wav_length);
 			SDL_PauseAudioDevice(deviceId, 0);

@@ -94,6 +94,8 @@ enum {
 	M68K_EMUL_OP_BEIGEBOX_GNE,		// Beige Box: GetNextEvent filter (screen resizing, scrolling)
 	M68K_EMUL_OP_BEIGEBOX_TRACK,	// Beige Box: TrackControl() (scrolling)
 	M68K_EMUL_OP_BEIGEBOX_MOUSE,	// Beige Box: GetMouse() (scrolling)
+	M68K_EMUL_OP_BEIGEBOX_LAUNCH,	// Beige Box: _Launch (old programs below 16 MB)
+	M68K_EMUL_OP_BEIGEBOX_LAUNCHED,	// Beige Box: after _Launch
 	M68K_EMUL_OP_MAX				// highest number
 };
 

@@ -87,7 +87,7 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
         if volume.isSnapshot {
             let text = inUseBy != nil
                 ? "\(inUseBy!) is running and using this disk, so this is a read-only copy of it as it was when you opened it. Shut down \(inUseBy!) to make changes."
-                : (HFSVolume.diskCopyData(volume.originalPath) != nil
+                : (volume.isDiskCopy
                     ? "This is a Disk Copy image, so it opens read-only."
                     : "A running Mac is using this disk, so this is a read-only copy of it as it was when you opened it.")
             let banner = NSTextField(wrappingLabelWithString: text)

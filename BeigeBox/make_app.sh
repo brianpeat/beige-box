@@ -19,6 +19,8 @@ cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$APP/Contents/Resources/Basili
 SET="$APP/Contents/Resources/Beige Box Launcher.app"
 mkdir -p "$SET/Contents/MacOS" "$SET/Contents/Resources/hfsutils"
 swiftc -O -o "$SET/Contents/MacOS/Beige Box Launcher" "$ROOT"/BeigeBox/Launcher/*.swift
+clang++ -std=c++17 -O2 -o "$SET/Contents/Resources/beigebox-image" "$ROOT/BeigeBox/ImageTool/main.cpp"
+codesign --force -s - "$SET/Contents/Resources/beigebox-image"
 swiftc -O -o "$APP/Contents/MacOS/beigebox-proxy" "$ROOT/BeigeBox/Proxy/main.swift"
 cp "$ROOT/BeigeBox/Launcher/Info.plist" "$SET/Contents/Info.plist"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$SET/Contents/Resources/BasiliskII.icns"

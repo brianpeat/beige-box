@@ -28,5 +28,6 @@ extern void ChecksumSlotROM(void);
 extern uint32 SlotROMResizeFilter, SlotROMResizeProc, SlotROMNewDeskProc, SlotROMCopyDeskProc, SlotROMSetDeskProc, SlotROMAlertVolumeProc;
 extern uint32 SlotROMTrackControl, SlotROMGetMouse, SlotROMTestControlProc;	// For scrolling (see scroll_wheel.cpp)
 extern uint32 SlotROMOpenDriveProc, SlotROMFinderProc;						// See guest_drives.cpp
+extern uint32 SlotROMLaunchDone, SlotROMTempMaxMemProc, SlotROMTempNewHandleProc, SlotROMTempHandleProc;	// See low_launch.cpp
 
 #endif

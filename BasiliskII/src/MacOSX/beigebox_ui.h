@@ -6,6 +6,8 @@
 #ifndef BEIGEBOX_UI_H
 #define BEIGEBOX_UI_H
 
+#include <string>
+
 // Set up menus and the shared folder watcher (after the emulator is initialized)
 extern void BeigeBoxInstallMenu(const char *prefs_path);
 
@@ -28,6 +30,9 @@ extern void BeigeBoxUpdateDriveIcons(bool show);
 // Open a disk image in the disk browser; copy a file or folder into the shared folder
 extern void BeigeBoxBrowseDisk(const char *path);
 extern void BeigeBoxCopyToShared(const char *path);
+
+// The sound output chosen for all machines, in the launcher's preferences (empty = the host's own choice)
+extern std::string BeigeBoxSoundOutput(void);
 
 // In video_sdl2.cpp
 extern void VideoToggleCoherence(void);

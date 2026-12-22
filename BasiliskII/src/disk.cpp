@@ -621,6 +621,21 @@ static bool image_in_use(const char *path)
 	return false;
 }
 
+// The old Mac restarted: like a real one, it lets go of the disks that were inserted
+// while it ran, so that they don't come back every time
+void DiskGuestReset(void)
+{
+	acc_run_called = false;		// New images wait until it has started
+	drive_vec::iterator info, end = drives.end();
+	for (info = drives.begin(); info != end; ++info) {
+		info->status = 0;		// Its memory is gone, DiskOpen() makes a new one
+		if (info->slot && info->fh) {
+			info->close_fh();
+			info->fh = NULL;
+		}
+	}
+}
+
 static void insert_pending_images(void)
 {
 	pthread_mutex_lock(&pending_lock);

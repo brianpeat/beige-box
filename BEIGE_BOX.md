@@ -36,7 +36,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | System 7.6.1 (stock install) | Works |
 | System 7.5.x | Works |
 | Shared folder with the host (`extfs`) | Works on System 7.6 and later (needs File System Manager 1.2); open windows update on their own |
-| Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, modern .dmg) |
+| Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, Disk Copy and ShrinkWrap .img, modern .dmg) |
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
 | Resizing the window resizes the old Mac's screen | Works (tested wider and narrower in the Finder) |
@@ -60,10 +60,14 @@ MIDI packets: running status, real-time messages and SysEx are handled.
 
 ### Known limits
 
-- **Keep memory under 16 MB for older programs.** Many 1980s Mac programs (Deluxe
-  Music among them) are not "32-bit clean": they throw away the top byte of every
-  memory address. With 16 MB or more they crash or freeze. The default is 14 MB,
-  the most that leaves room for the ROM below the 16 MB line.
+- **Older programs and more than 16 MB.** Many 1980s Mac programs (Deluxe Music
+  among them) are not "32-bit clean": they throw away the top byte of every memory
+  address, and freeze when their memory is above 16 MB. On a Mac with more memory
+  Beige Box recognizes them by a flag in the program and opens them below that line
+  (`BasiliskII/src/low_launch.cpp`); the others use the rest. Tested with Deluxe Music
+  2.5, alone and next to iCab, at 32 and 64 MB. A program that wrongly says that it's
+  32-bit clean still needs a Mac with 14 MB. Turn it off in Settings with **Keep older
+  programs below 16 MB**.
 - **MIDI interface clock.** Programs that ask for the interface clock speed can be
   left at 1 MHz; Beige Box always runs at MIDI speed.
 - **The printer port is MIDI only.** Printing is not supported yet.
@@ -108,9 +112,10 @@ Open `Beige Box.app`. It opens the **launcher**: a window with an icon for each
 of your machines. A machine is a set of settings: a ROM, disks, memory, screen,
 ports and so on. From the launcher you can:
 
-- **Start** a machine (or double-click it). Several can run at once, each in its
-  own window. If it's already running, **Show** brings it to the front.
-- **Settings…** for the selected machine, including its name.
+- Start a machine with the **play button** on its card (or double-click the card, or
+  press Return). Several can run at once, each in its own window. While it's running,
+  the button brings its window to the front.
+- Change its settings, including its name, with the **gear** on its card.
 - **New Machine** (the tile with the plus, or File > New Machine). It starts with
   the ROM of your other machines filled in.
 - **Browse Disks**: open the selected machine's disks, any other disk image, or
@@ -128,9 +133,30 @@ To change a running machine's settings, choose **Beige Box > Settings…**
 (Command-comma) or click the gear in its title bar. Changes take effect the next
 time it starts.
 
-The settings cover the ROM, disk images (in startup order, each optionally
-read-only), the shared folder, memory, screen size and colors, the modem and
-printer ports (MIDI or off, with optional port names) and network access.
+The settings have three tabs:
+
+- **Machine:** the name, disks (each with the name its drive has on the old Mac),
+  a CD drive, the shared folder, memory, screen and colors, sound output and delay,
+  scroll wheel, and swapping the Option and Command keys. The first disk in the list
+  that has a System Folder is the one that starts the Mac.
+- **ROM:** a menu of the ROMs you have, with which Macs each was made for, its
+  processor, and whether it works here. Below that, what you can change: the
+  processor (68020, 68030 or 68040), the FPU, and the model the old Mac says it is.
+  There's no speed setting: it runs as fast as your Mac can go.
+- **Communication:** the modem and printer ports (MIDI or off, with optional port
+  names), internet access, the web proxy, and port forwarding, which lets other
+  computers reach a server on the old Mac.
+
+**ROMs** go in `~/Library/Application Support/Beige Box/ROMs` (**Open ROMs Folder**
+in the ROM tab); everything there shows up in the menu. **Add ROM…** copies a ROM
+there, or uses it where it is. Beige Box can use 512 KB and 1 MB ROMs from the Mac
+IIci to the 68040 Macs. Older ROMs, and those of Power Macs and the Quadra AV
+models, are listed but won't start. The recommended one is the Quadra 650's
+(checksum F1ACAD13), the only one tested.
+
+**Preferences…** (bottom right of the launcher) holds what applies to every machine:
+for now, which sound output they play through. A machine can have its own choice in
+its settings. If the chosen output isn't connected, sound goes to your Mac's.
 
 Machines are stored in `~/Library/Application Support/Beige Box/Machines`, one
 folder each, holding its `prefs` file and its PRAM (`xpram`: the startup disk
@@ -158,7 +184,7 @@ creator, size and date.
   it to the selected machine.
 
 It reads HFS (Mac OS Standard) disks: raw images (.dsk, .hfv, .img), partitioned
-images, CD images and Disk Copy 4.2 images (read-only). If a running machine is
+images, CD images, and Disk Copy and ShrinkWrap images (read-only). If a running machine is
 using a disk, the browser shows a read-only copy of it as it was when you opened
 it; shut that machine down to make changes. Mac OS Extended (HFS+) disks aren't
 supported. The browser uses hfsutils by Robert Leslie (GPL).
@@ -172,14 +198,20 @@ The emulator window has three buttons at the right of its title bar, also in the
   while it runs, without adding them to Settings. Up to four at a time. CD images
   (.iso, .cdr, .toast) mount read-only. Modern .dmg images are converted to a plain
   copy in `~/Library/Application Support/Beige Box/Converted` first. To remove an
-  image, drag it to the Trash or choose **Put Away** on the old Mac.
+  image, drag it to the Trash or choose **Put Away** on the old Mac. Images mounted
+  this way are also gone after a restart of the old Mac.
 - **Open Shared Folder** (folder): shows the shared folder in the Finder.
 - **Settings** (gear).
 
 The Disks menu also has **Show Beige Box Launcher**.
 
-Disk Copy images (.img, .image, .smi) are not mounted directly: copy them to the
-Shared disk and open them with Disk Copy on the old Mac.
+Disk Copy 4.2, Disk Copy 6 and ShrinkWrap 3 images (.img, .image) are converted the
+same way and mount read-only (`BeigeBox/ImageTool/main.cpp`). A Disk Copy 6 or
+ShrinkWrap image keeps part of its data in its resource fork: if that got lost on the
+way (in a .zip or a download, for example), Beige Box says so and the image can't be
+used; get it in a .sit or .hqx archive and unpack that on the old Mac. Images in several
+parts and the older "KenCode" compression aren't supported: open those with Disk Copy on
+the old Mac.
 
 ### Drag and drop
 
@@ -208,10 +240,15 @@ time it loads a page, iCab asks to go online: click OK.
 Type addresses with `http://`, even for secure sites. Pages that need JavaScript
 to show anything won't work.
 
+With less than 32 MB of memory, iCab crashes on pages with many pictures, so the proxy
+sends at most 24 different ones per page and puts their descriptions in place of the
+rest. A Mac with 64 MB gets them all.
+
 The browser must be a 68k one. iCab 2.9.9 for 68k is still offered by its
 developer at [icab.de](https://www.icab.de/dl.php) ("iCab Pre2.99b English
-68k.sit"); Netscape Communicator 4.08 for 68k should also work. Cyberdog,
-on the 7.6.1 CD, needs a PowerPC Mac. The old Mac's TCP/IP control panel should
+68k.sit"); Netscape Communicator 4.08 for 68k should also work. The
+Cyberdog on the 7.6.1 CD needs a PowerPC Mac, but there is a 68k version of Cyberdog 2.0
+(it needs OpenDoc; not tested yet). The old Mac's TCP/IP control panel should
 be set to Ethernet, Using DHCP Server. Turn the proxy off in Settings with **Web
 proxy for old browsers**. Its HTML rules and character table follow
 [Macproxy Classic](https://github.com/rdmark/macproxy_classic) (BSD license).
@@ -318,7 +355,9 @@ Basilisk II settings by hand.
 | `seriala midi:My Name` | Same, with a port name of your choice |
 | `sccemul false` | Turn off serial chip emulation (driver-only bridging) |
 | `alertvolume 25` | Volume of the alert sound in percent, if the old Mac has it at its maximum (100 = leave it alone) |
-| `ramsize 14680064` | 14 MB, the most that is safe for older programs |
+| `soundoutput X-USB` | Name of the sound output to play through (`system` = the same as your Mac, whatever Beige Box's preferences say) |
+| `ramsize 14680064` | 14 MB |
+| `nolowlaunch true` | Don't open older programs below 16 MB |
 
 The rest of the file uses Basilisk II's usual settings; see `BasiliskII/README`.
 

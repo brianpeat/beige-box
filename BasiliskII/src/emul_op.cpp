@@ -38,6 +38,7 @@
 #include "scsi.h"
 #include "video.h"
 #include "scroll_wheel.h"
+#include "low_launch.h"
 #include "audio.h"
 #include "ether.h"
 #include "extfs.h"
@@ -90,6 +91,8 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			tick_inhibit = true;
 			VideoGuestReset();
 			ScrollReset();
+			LowLaunchReset();
+			DiskGuestReset();
 			CDROMRemount(); // for System 7.x
 			TimerReset();
 			EtherReset();
@@ -585,6 +588,14 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 
 		case M68K_EMUL_OP_BEIGEBOX_MOUSE:	// Beige Box: GetMouse() (scrolling)
 			ScrollGetMouse(r);
+			break;
+
+		case M68K_EMUL_OP_BEIGEBOX_LAUNCH:	// Beige Box: _Launch (old programs below 16 MB)
+			LowLaunch(r);
+			break;
+
+		case M68K_EMUL_OP_BEIGEBOX_LAUNCHED:	// Beige Box: after _Launch
+			LowLaunchDone(r);
 			break;
 
 		case M68K_EMUL_OP_IDLE_TIME:	// SynchIdleTime() patch

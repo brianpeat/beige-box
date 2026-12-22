@@ -57,9 +57,11 @@ prefs_desc common_prefs_items[] = {
 	{"modelid", TYPE_INT32, false,    "Mac Model ID (Gestalt Model ID minus 6)"},
 	{"cpu", TYPE_INT32, false,        "CPU type (0 = 68000, 1 = 68010 etc.)"},
 	{"fpu", TYPE_BOOLEAN, false,      "enable FPU emulation"},
+	{"nolowlaunch", TYPE_BOOLEAN, false, "don't open programs that aren't 32-bit safe below 16 MB"},
 	{"nocdrom", TYPE_BOOLEAN, false,  "don't install CD-ROM driver"},
 	{"sccemul", TYPE_BOOLEAN, false,  "emulate the SCC serial chip for software that bypasses the serial driver (MIDI)"},
 	{"nosound", TYPE_BOOLEAN, false,  "don't enable sound output"},
+	{"soundoutput", TYPE_STRING, false, "sound output device (\"system\" = the host's own choice; unset = the one chosen in Beige Box's preferences)"},
 	{"alertvolume", TYPE_INT32, false, "volume of the alert sound in percent, unless set in the Sound control panel"},
 	{"noclipconversion", TYPE_BOOLEAN, false, "don't convert clipboard contents"},
 	{"nogui", TYPE_BOOLEAN, false,    "disable GUI"},
@@ -73,7 +75,7 @@ prefs_desc common_prefs_items[] = {
 	{"keyboardtype", TYPE_INT32, false, "hardware keyboard type"},
 	{"keycodes", TYPE_BOOLEAN, false, "use keycodes rather than keysyms to decode keyboard"},
 	{"keycodefile", TYPE_STRING, false, "path of keycode translation file"},
-	{"mousewheelmode", TYPE_INT32, false, "mouse wheel support (0=page up/down, 1=cursor up/down)"},
+	{"mousewheelmode", TYPE_INT32, false, "mouse wheel support (0=page up/down, 1=cursor up/down, 2=off, 3=scroll bars)"},
 	{"mousewheellines", TYPE_INT32, false, "number of lines to scroll in mouse wheel mode 1"},
 	{"hotkey",TYPE_INT32,false,"hotkey modifier"},
 	{"scale_nearest",TYPE_BOOLEAN,false,"nearest neighbor scaling"},
@@ -114,6 +116,7 @@ void AddPrefsDefaults(void)
 	PrefsAddInt32("cpu", 3);		// 68030
 	PrefsAddInt32("displaycolordepth", 0);
 	PrefsAddBool("fpu", false);
+	PrefsAddBool("nolowlaunch", false);
 	PrefsAddBool("nocdrom", false);
 	PrefsAddBool("sccemul", true);
 	PrefsAddBool("nosound", false);

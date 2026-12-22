@@ -22,7 +22,9 @@ if [ "$1" = "--machine" ] && [ -n "$2" ]; then
   # when this Mac does: after exec, Beige Box is its parent. If another Mac is
   # already running one, this one fails to listen and quits, and both share it.
   if [ "$(sed -n 's/^webproxy //p' "$PREFS" | head -1)" != "false" ] && grep -q '^ether slirp' "$PREFS"; then
-    "$DIR/beigebox-proxy" --port 8765 --watch-parent 2>/dev/null &
+    # Pages get fewer pictures on a Mac with little memory
+    RAM=$(sed -n 's/^ramsize \([0-9][0-9]*\)$/\1/p' "$PREFS" | head -1)
+    "$DIR/beigebox-proxy" --port 8765 --memory $((${RAM:-0} / 1048576)) --watch-parent 2>/dev/null &
   fi
   exec "$DIR/BasiliskII" --config "$PREFS" "$@"
 fi

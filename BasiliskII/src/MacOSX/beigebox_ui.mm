@@ -13,7 +13,7 @@
  *    folder, settings.
  *  - Dropping a disk image on the window mounts it; dropping anything else
  *    copies it into the shared folder (hold Option to copy an image too).
- *    Modern .dmg images are converted to a plain image first.
+ *    Modern .dmg images and Disk Copy images are converted to a plain image first.
  *  - Changes in the shared folder are passed to the emulated Finder.
  *  - The window's position is remembered for each machine (prefs file).
  */
@@ -24,6 +24,7 @@
 #include <copyfile.h>
 #include <mach-o/dyld.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <initializer_list>
 #include <string>
 
@@ -88,8 +89,44 @@ enum image_kind {
 	IMAGE_MOUNTABLE,	// HFS volume or partitioned disk (raw)
 	IMAGE_HFS_PLUS,		// Mac OS Extended: System 7 cannot read it
 	IMAGE_UDIF,			// Modern .dmg: convert first
-	IMAGE_DISK_COPY		// Disk Copy 4.2 / NDIF image: open with Disk Copy inside the Mac
+	IMAGE_DISK_COPY		// Disk Copy 4.2 or 6 (NDIF) image: convert first
 };
+
+// Run beigebox-image (BeigeBox/ImageTool). Returns its output, or nil with the reason in *error
+static NSString *image_tool(NSArray *args, NSString **error)
+{
+	NSString *tool = bundle_resource(@"Beige Box Launcher.app/Contents/Resources/beigebox-image");
+	NSTask *t = [[[NSTask alloc] init] autorelease];
+	NSPipe *out = [NSPipe pipe], *err = [NSPipe pipe];
+	t.launchPath = tool ? tool : @"";
+	t.arguments = args;
+	t.standardOutput = out;
+	t.standardError = err;
+	NSData *o = nil, *e = nil;
+	@try {
+		[t launch];
+		o = [out.fileHandleForReading readDataToEndOfFile];		// Both are short
+		e = [err.fileHandleForReading readDataToEndOfFile];
+		[t waitUntilExit];
+	} @catch (NSException *x) {
+		if (error)
+			*error = @"Beige Box's image converter is missing.";
+		return nil;
+	}
+	if (t.terminationReason != NSTaskTerminationReasonExit || t.terminationStatus != 0) {
+		NSString *s = [[[NSString alloc] initWithData:e encoding:NSUTF8StringEncoding] autorelease];
+		if (error)
+			*error = s.length ? s : @"The image is damaged or incomplete.";
+		return nil;
+	}
+	NSString *s = [[[NSString alloc] initWithData:o encoding:NSUTF8StringEncoding] autorelease];
+	return [s stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+}
+
+static bool has_resource_fork(NSString *path)
+{
+	return getxattr(path.fileSystemRepresentation, XATTR_RESOURCEFORK_NAME, NULL, 0, 0, 0) > 0;
+}
 
 static image_kind classify_image(NSString *path)
 {
@@ -109,18 +146,27 @@ static image_kind classify_image(NSString *path)
 
 	if (tail.length == 512 && memcmp(tail.bytes, "koly", 4) == 0)
 		return IMAGE_UDIF;
+
+	// Disk Copy 4.2: name length < 64 at 0, "private" word 0x0100 at 0x52. Disk Copy 6 images keep
+	// their map in the resource fork, and packed data can look like anything
+	// (such as the start of a disk: then the file is shorter than the volume says it is)
+	NSString *ext = path.pathExtension.lowercaseString;
+	bool too_short = n >= 1054 && h[1024] == 'B' && h[1025] == 'D'
+		&& (h[1052] << 8 | h[1053]) * 512ull + (h[1042] << 8 | h[1043]) * (unsigned long long)
+			((uint32)h[1044] << 24 | h[1045] << 16 | h[1046] << 8 | h[1047]) > size;
+	if (too_short || (n >= 84 && h[0] < 64 && h[0x52] == 0x01 && h[0x53] == 0x00) || has_resource_fork(path)
+			|| [@[@"img", @"image", @"smi", @"dc42", @"bin"] containsObject:ext]) {
+		NSString *kind = image_tool(@[@"kind", path], NULL);
+		if (too_short || [kind isEqualToString:@"convert"] || [kind isEqualToString:@"damaged"])
+			return IMAGE_DISK_COPY;
+	}
+
 	if (n >= 1026 && h[1024] == 'B' && h[1025] == 'D')
 		return IMAGE_MOUNTABLE;
 	if (n >= 1026 && ((h[1024] == 'H' && h[1025] == '+') || (h[1024] == 'H' && h[1025] == 'X')))
 		return IMAGE_HFS_PLUS;
 	if (n >= 514 && ((h[0] == 'E' && h[1] == 'R') || (h[512] == 'P' && h[513] == 'M')))
 		return IMAGE_MOUNTABLE;
-	// Disk Copy 4.2: name length < 64 at 0, "private" word 0x0100 at 0x52
-	if (n >= 84 && h[0] < 64 && h[0x52] == 0x01 && h[0x53] == 0x00)
-		return IMAGE_DISK_COPY;
-	NSString *ext = path.pathExtension.lowercaseString;
-	if ([@[@"img", @"image", @"smi", @"dc42"] containsObject:ext])
-		return IMAGE_DISK_COPY;
 	return IMAGE_NONE;
 }
 
@@ -179,6 +225,34 @@ static NSString *converted_folder(void)
 	return dir;
 }
 
+// Mount an image that has just been converted; path is the one the user chose
+static void mount_converted(NSString *path, NSString *out)
+{
+	image_kind k = classify_image(out);
+	if (k == IMAGE_MOUNTABLE)
+		DiskInsertImage(out.fileSystemRepresentation, true);
+	else if (k == IMAGE_HFS_PLUS)
+		show_alert(@"This disk uses Mac OS Extended format",
+			[NSString stringWithFormat:@"%@ uses Mac OS Extended (HFS+), which System 7 cannot read.", path.lastPathComponent]);
+	else
+		show_alert(@"No Mac disk found",
+			[NSString stringWithFormat:@"%@ does not contain a disk System 7 can read.", path.lastPathComponent]);
+}
+
+static void convert_disk_copy_and_mount(NSString *path)
+{
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		@autoreleasepool {
+			NSString *error = nil;
+			NSString *out = image_tool(@[@"convert", path, converted_folder()], &error);
+			if (out)
+				mount_converted(path, out);
+			else
+				show_alert([NSString stringWithFormat:@"Could not open %@", path.lastPathComponent], error);
+		}
+	});
+}
+
 static void convert_and_mount(NSString *path)
 {
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -199,15 +273,7 @@ static void convert_and_mount(NSString *path)
 				return;
 			}
 		}
-		image_kind k = classify_image(out);
-		if (k == IMAGE_MOUNTABLE)
-			DiskInsertImage(out.fileSystemRepresentation, true);
-		else if (k == IMAGE_HFS_PLUS)
-			show_alert(@"This disk uses Mac OS Extended format",
-				[NSString stringWithFormat:@"%@ uses Mac OS Extended (HFS+), which System 7 cannot read.", path.lastPathComponent]);
-		else
-			show_alert(@"No Mac disk found",
-				[NSString stringWithFormat:@"%@ does not contain a disk System 7 can read.", path.lastPathComponent]);
+		mount_converted(path, out);
 	});
 }
 
@@ -226,15 +292,14 @@ static bool mount_image(NSString *path, bool explain_non_images)
 				[NSString stringWithFormat:@"%@ uses Mac OS Extended (HFS+), which System 7 cannot read.", path.lastPathComponent]);
 			return true;
 		case IMAGE_DISK_COPY:
-			if (explain_non_images)
-				show_alert(@"Open this image with Disk Copy",
-					[NSString stringWithFormat:@"%@ is a Disk Copy image. Drop it on the window to copy it to the "
-						"Shared disk, then open it with Disk Copy inside the emulated Mac.", path.lastPathComponent]);
-			return false;
+			convert_disk_copy_and_mount(path);
+			return true;
 		default:
 			if (explain_non_images)
 				show_alert(@"Not a disk image",
-					[NSString stringWithFormat:@"%@ is not a Mac disk image.", path.lastPathComponent]);
+					[NSString stringWithFormat:@"%@ is not a Mac disk image, or it is a Disk Copy image that lost its "
+						"resource fork (which holds the map of the disk) when it was downloaded or copied. In that case, "
+						"get it in its original archive and unpack that inside the emulated Mac.", path.lastPathComponent]);
 			return false;
 	}
 }
@@ -311,7 +376,7 @@ void BeigeBoxHandleDrop(const char *cpath)
 	p.canChooseDirectories = NO;
 	p.allowsMultipleSelection = YES;
 	p.message = @"Choose disk images to mount. CD images (.iso, .toast, .cdr) mount read-only; "
-		"modern .dmg images are converted first.";
+		"modern .dmg and Disk Copy images are converted first.";
 	void (^done)(NSModalResponse) = ^(NSModalResponse r) {
 		if (r != NSModalResponseOK)
 			return;
@@ -633,6 +698,14 @@ void BeigeBoxBringForward(void)
 {
 	[NSApp activateIgnoringOtherApps:YES];
 	[emulator_window makeKeyAndOrderFront:nil];
+}
+
+std::string BeigeBoxSoundOutput(void)
+{
+	@autoreleasepool {
+		NSString *name = [[NSUserDefaults standardUserDefaults] stringForKey:@"SoundOutput"];
+		return name ? name.UTF8String : "";
+	}
 }
 
 void BeigeBoxBeep(void)

@@ -37,6 +37,17 @@ and the disk browser (3).
 7. **MIDI activity lights** in the title bar for the modem and printer ports.
 8. **Test OMS, MIDI Manager and FreeMIDI** (needs their installers).
 
+## Ports and add-ons
+
+Agreed order for the next steps: 21, 22, then 23 with printing (10).
+
+21. **USB serial adapters** on the modem and printer ports, at MIDI's 31,250 baud
+    too, so old software can talk to hardware with a serial port (first test: the
+    Alesis QS and its Mac software).
+22. **Bridges folder:** small add-on programs that can be connected to a port, so
+    others can add their own.
+23. **AppleTalk between Beige Boxes** on the same network.
+
 ## Printing
 
 9. **Printing to PDF with no code:** install PrintToPDF (already on the Shared
@@ -57,13 +68,11 @@ and the disk browser (3).
 ## Bigger or later
 
 17. **Bundle a full classic Mac software setup** ("all the main Mac stuff").
-18. **Let old 24-bit apps run with more than 14 MB of memory.** Possibly
-    impossible; needs research.
 19. **Try Mac OS 8** (check whether Deluxe Music runs on it first).
 20. **Write classic Mac software.** Retro68 (a modern compiler that builds 68k
     Mac apps on the host) or the old tools (CodeWarrior, THINK C, MPW) inside the
     old Mac. A possible first project: a simple browser built around the web
-    proxy. (Cyberdog itself needs a PowerPC Mac.)
+    proxy. (Cyberdog 2.0 also came in a 68k version.)
 
 ## Done
 
@@ -86,5 +95,13 @@ and the disk browser (3).
 - A quieter alert sound (`alertvolume`).
 - The wheel or trackpad moves the old Mac's scroll bars, instead of pressing keys.
 - A Kaleidoscope theme that looks more like today's macOS.
+- Settings in three tabs, with drive names, ROM details, a ROMs folder, port
+  forwarding and more of Basilisk's options; app-wide preferences.
+- Choice of sound output, for all machines or one.
 - Disk browser for HFS images: drag in and out with resource forks, new
   folders, rename, delete, new blank disks, read-only copies of disks in use.
+- Old programs that aren't 32-bit clean, such as Deluxe Music, open below 16 MB on a
+  Mac with more memory (was 18).
+- Disk Copy and ShrinkWrap .img files mount directly.
+- Disks mounted while running are let go when the old Mac restarts.
+- The web proxy limits pictures on Macs with little memory, so iCab doesn't crash.

@@ -12,15 +12,73 @@ import AppKit
 
 // MARK: - Machine tile
 
+// A round button on a machine's tile
+final class RoundButton: NSButton {
+    let filled: Bool       // In the accent color
+    private var hovering = false { didSet { needsDisplay = true } }
+
+    static let diameter: CGFloat = 40
+
+    init(filled: Bool) {
+        self.filled = filled
+        super.init(frame: .zero)
+        isBordered = false
+        imagePosition = .imageOnly
+        title = ""
+        contentTintColor = filled ? .white : .labelColor
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: RoundButton.diameter).isActive = true
+        heightAnchor.constraint(equalToConstant: RoundButton.diameter).isActive = true
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(symbol: String, label: String) {
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: 17, weight: .medium))
+        toolTip = label
+        setAccessibilityLabel(label)
+    }
+
+    // Without this the symbol's own margins stretch the button
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let circle = NSBezierPath(ovalIn: bounds)
+        (filled ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.1)).setFill()
+        circle.fill()
+        if isHighlighted || hovering {
+            NSColor.black.withAlphaComponent(isHighlighted ? 0.2 : 0.08).setFill()
+            circle.fill()
+        }
+        super.draw(dirtyRect)
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+}
+
 final class MachineTile: NSView {
     let machine: Machine?          // nil: the "New Machine" tile
     weak var owner: LauncherController?
-    var selected = false { didSet { needsDisplay = true } }
+    var selected = false {
+        didSet {
+            needsDisplay = true
+            startButton.keyEquivalent = selected ? "\r" : ""     // Return starts the selected machine
+        }
+    }
     let icon = NSImageView()
     let nameLabel = NSTextField(labelWithString: "")
     let detailLabel = NSTextField(labelWithString: "")
+    let startButton = RoundButton(filled: true)
+    let settingsButton = RoundButton(filled: false)
 
-    static let size = NSSize(width: 160, height: 150)
+    static let size = NSSize(width: 160, height: 190)
 
     init(machine: Machine?, owner: LauncherController) {
         self.machine = machine
@@ -51,7 +109,8 @@ final class MachineTile: NSView {
             addSubview(v)
         }
         NSLayoutConstraint.activate([
-            icon.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            machine != nil ? icon.topAnchor.constraint(equalTo: topAnchor, constant: 12)
+                : icon.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -12),
             icon.centerXAnchor.constraint(equalTo: centerXAnchor),
             icon.widthAnchor.constraint(equalToConstant: 64),
             icon.heightAnchor.constraint(equalToConstant: 64),
@@ -62,6 +121,17 @@ final class MachineTile: NSView {
             detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
         ])
+        if let m = machine {
+            settingsButton.show(symbol: "gearshape.fill", label: "Settings for \(m.name)")
+            for (b, sel) in [(startButton, #selector(start)), (settingsButton, #selector(settings))] {
+                b.target = self
+                b.action = sel
+                addSubview(b)
+                b.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14).isActive = true
+            }
+            startButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16).isActive = true
+            settingsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16).isActive = true
+        }
         update(running: false)
     }
 
@@ -75,6 +145,8 @@ final class MachineTile: NSView {
             return
         }
         nameLabel.stringValue = m.name
+        startButton.show(symbol: running ? "macwindow" : "play.fill",
+                         label: running ? "Show \(m.name)" : "Start \(m.name)")
         let prefs = m.prefs
         var parts: [String] = []
         if running {
@@ -105,6 +177,16 @@ final class MachineTile: NSView {
         }
     }
 
+    @objc func start() {
+        owner?.select(self)
+        owner?.startSelected()
+    }
+
+    @objc func settings() {
+        owner?.select(self)
+        owner?.settingsForSelected()
+    }
+
     override func mouseDown(with event: NSEvent) {
         owner?.select(self)
         if event.clickCount == 2 { owner?.startSelected() }
@@ -127,8 +209,6 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     var tiles: [MachineTile] = []
     var selectedName: String?
     let grid = NSStackView()
-    let startButton = NSButton(title: "Start", target: nil, action: nil)
-    let settingsButton = NSButton(title: "Settings…", target: nil, action: nil)
     let disksButton = NSButton(title: "Browse Disks", target: nil, action: nil)
     let autoPopup = NSPopUpButton()
     let hint = NSTextField(labelWithString: "")
@@ -137,6 +217,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     var settingsWindows: [SettingsController] = []
     var browsers: [DiskBrowser] = []
     let columns = 4
+    lazy var preferences = PreferencesController()
 
     override init() {
         super.init()
@@ -177,21 +258,18 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         hint.maximumNumberOfLines = 3
         hint.preferredMaxLayoutWidth = 660
 
-        for (b, sel) in [(startButton, #selector(startSelected)), (settingsButton, #selector(settingsForSelected)),
-                         (disksButton, #selector(showDisksMenu(_:)))] {
-            b.bezelStyle = .rounded
-            b.target = self
-            b.action = sel
-        }
+        disksButton.bezelStyle = .rounded
+        disksButton.target = self
+        disksButton.action = #selector(showDisksMenu(_:))
         disksButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
         disksButton.imagePosition = .imageTrailing
-        startButton.keyEquivalent = "\r"
         autoPopup.target = self
         autoPopup.action = #selector(autoChanged)
         let autoLabel = NSTextField(labelWithString: "When Beige Box opens:")
+        let prefsButton = NSButton(title: "Preferences\u{2026}", target: self, action: #selector(showPreferences))
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bottom = NSStackView(views: [autoLabel, autoPopup, spacer, disksButton, settingsButton, startButton])
+        let bottom = NSStackView(views: [autoLabel, autoPopup, spacer, disksButton, prefsButton])
         bottom.orientation = .horizontal
         bottom.spacing = 8
         bottom.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 16, right: 20)
@@ -249,8 +327,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
             ? "To get started, click New Machine. You'll need a Mac ROM file (a Quadra 650 ROM is recommended) and a disk image with System 7 installed."
             : (settings.autoStart != nil
                 ? "Hold Option while opening Beige Box to see this window instead of starting \(settings.autoStart!)."
-                : "Double-click a Mac to start it. Each Mac is its own set of settings and disks.")
-        updateButtons()
+                : "Click a Mac\u{2019}s play button to start it, or its gear for settings. Each Mac is its own set of settings and disks.")
     }
 
     func refreshRunning() {
@@ -258,17 +335,9 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         guard now != running else { return }
         running = now
         for t in tiles { if let m = t.machine { t.update(running: running[m.prefsPath] != nil) } }
-        updateButtons()
     }
 
     var selectedMachine: Machine? { machines.first { $0.name == selectedName } }
-
-    func updateButtons() {
-        let m = selectedMachine
-        startButton.isEnabled = m != nil
-        startButton.title = m.map { running[$0.prefsPath] != nil ? "Show" : "Start" } ?? "Start"
-        settingsButton.isEnabled = m != nil
-    }
 
     func select(_ tile: MachineTile) {
         window.makeFirstResponder(tile)
@@ -278,10 +347,11 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         }
         selectedName = tile.machine?.name
         for t in tiles { t.selected = t === tile }
-        updateButtons()
     }
 
     // MARK: Actions
+
+    @objc func showPreferences() { preferences.show() }
 
     @objc func startSelected() {
         guard let m = selectedMachine else { return }
@@ -422,7 +492,8 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         if let m = m {
             for d in m.prefs.values("disk") {
                 let path = d.hasPrefix("*") ? String(d.dropFirst()) : d
-                let item = NSMenuItem(title: "Browse \((path as NSString).lastPathComponent)",
+                let file = (path as NSString).lastPathComponent
+                let item = NSMenuItem(title: "Browse " + (driveName(inImage: path).map { "\($0) (\(file))" } ?? file),
                                       action: #selector(browseDiskItem(_:)), keyEquivalent: "")
                 item.representedObject = path
                 item.target = self
@@ -596,6 +667,10 @@ func buildMenus(launcher: LauncherController?) {
     let appMenu = NSMenu()
     appMenu.addItem(withTitle: "About Beige Box", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
+    if let l = launcher {
+        appMenu.addItem(withTitle: "Preferences\u{2026}", action: #selector(LauncherController.showPreferences), keyEquivalent: "").target = l
+        appMenu.addItem(.separator())
+    }
     appMenu.addItem(withTitle: "Hide Beige Box", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(withTitle: "Quit Beige Box Launcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
@@ -666,6 +741,7 @@ if args.count >= 2, !args[1].hasPrefix("-") {
 } else {
     try? FileManager.default.createDirectory(atPath: (Paths.support as NSString).appendingPathComponent("Shared"),
                                              withIntermediateDirectories: true)
+    ROMFolder.create()
     Machine.migrateOldPrefs()
     let settings = LauncherSettings.load()
     let option = NSEvent.modifierFlags.contains(.option)

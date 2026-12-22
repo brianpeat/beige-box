@@ -15,7 +15,7 @@
 // (https://github.com/rdmark/macproxy_classic, BSD 3-Clause License,
 // Copyright (c) Tyler Hicks-Wright and contributors).
 //
-// Usage: beigebox-proxy [--port 8765] [--watch-parent]
+// Usage: beigebox-proxy [--port 8765] [--memory <MB>] [--watch-parent]
 
 import AppKit
 import Foundation
@@ -27,6 +27,7 @@ import UniformTypeIdentifiers
 var port: UInt16 = 8765
 var watchParent = false
 var verbose = false
+var memoryMB = 0                         // The old Mac's memory; 0 = not known
 let maxImageWidth = 800
 let maxImageHeight = 1600
 let maxBufferedBytes = 8 * 1024 * 1024   // Larger responses are passed through untouched
@@ -37,6 +38,7 @@ do {
 	while let a = args.next() {
 		switch a {
 		case "--port": if let v = args.next(), let p = UInt16(v) { port = p }
+		case "--memory": if let v = args.next(), let m = Int(v) { memoryMB = m }
 		case "--watch-parent": watchParent = true
 		case "--verbose": verbose = true
 		default: break
@@ -260,6 +262,12 @@ func httpURL(_ s: String) -> String {
 	s.hasPrefix("https://") ? "http://" + s.dropFirst(8) : s
 }
 
+// How many pictures a page may show. Each one takes some of the old Mac's free memory (not the
+// browser's own share), and iCab crashes when it runs out: with 14 MB at 40 or 50 pictures on
+// the page, while 32 MB is enough for 300.
+var maxPictures: Int { memoryMB > 0 && memoryMB < 32 ? 24 : Int.max }
+let maxRepeats = 3   // Of the same picture, on a Mac with such a limit
+
 func simplifyHTML(_ input: String, baseURL: String?) -> String {
 	var s = input
 
@@ -275,6 +283,7 @@ func simplifyHTML(_ input: String, baseURL: String?) -> String {
 	s = replaceAll(s, "<!DOCTYPE[^>]*>", "")
 
 	// Images: use the real image of lazy-loaded pictures, drop inline data images
+	var pictures = 0, uses: [String: Int] = [:]
 	s = replaceMatches(s, rx("<img\\b[^>]*>")) { g in
 		var tag = String(g[0])
 		let src = attribute(tag, "src") ?? ""
@@ -285,6 +294,17 @@ func simplifyHTML(_ input: String, baseURL: String?) -> String {
 			tag = tag.replacingOccurrences(of: "<img", with: "<img src=\"\(l)\"", options: [.caseInsensitive, .anchored])
 		} else if src.hasPrefix("data:") {
 			return attribute(tag, "alt").map { "[\($0)]" } ?? ""
+		}
+		if maxPictures != Int.max {
+			let name = attribute(tag, "src") ?? ""
+			let used = uses[name, default: 0]
+			if used >= maxRepeats || pictures >= maxPictures {
+				// Something to read, and to click on if the picture was a link
+				let alt = attribute(tag, "alt") ?? ""
+				return alt.isEmpty ? (used >= maxRepeats ? "" : "[picture]") : "[\(alt)]"
+			}
+			uses[name] = used + 1
+			pictures += 1
 		}
 		return tag
 	}

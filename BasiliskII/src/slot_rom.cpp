@@ -48,6 +48,7 @@ static int slot_rom_size = 0;
 // Beige Box: Mac addresses of the screen resizing routines
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
 uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0, SlotROMOpenDriveProc = 0, SlotROMFinderProc = 0;
+uint32 SlotROMLaunchDone = 0, SlotROMTempMaxMemProc = 0, SlotROMTempNewHandleProc = 0, SlotROMTempHandleProc = 0;
 
 
 /*
@@ -470,6 +471,38 @@ bool InstallSlotROM(void)
 	Word(0xa873);						// _SetPort             (the one from before)
 	Word(0x4e75);						// rts
 
+	// Beige Box: old programs get their memory below 16 MB (see low_launch.cpp)
+	uint32 launchDone = p;				// _Launch returns to this
+	Word(M68K_EMUL_OP_BEIGEBOX_LAUNCHED);
+	Word(0x4e75);						// rts
+	uint32 tempMaxMemProc = p;			// Returns d0 = size of the largest free block
+	Word(0x42a7);						// clr.l -(sp)          grow
+	Word(0x42a7);						// clr.l -(sp)          result
+	Word(0x486f); Word(0x0004);			// pea 4(sp)
+	Word(0x3f3c); Word(0x0015);			// move.w #$15,-(sp)    TempMaxMem
+	Word(0xa88f);						// _OSDispatch
+	Word(0x201f);						// move.l (sp)+,d0
+	Word(0x588f);						// addq.l #4,sp
+	Word(0x4e75);						// rts
+	uint32 tempNewHandleProc = p;		// d0 = size; returns a0 = handle
+	Word(0x4267);						// clr.w -(sp)          resultCode
+	Word(0x42a7);						// clr.l -(sp)          result
+	Word(0x2f00);						// move.l d0,-(sp)
+	Word(0x486f); Word(0x0008);			// pea 8(sp)
+	Word(0x3f3c); Word(0x001d);			// move.w #$1d,-(sp)    TempNewHandle
+	Word(0xa88f);						// _OSDispatch
+	Word(0x205f);						// movea.l (sp)+,a0
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x4e75);						// rts
+	uint32 tempHandleProc = p;			// a0 = handle, d0 = selector of TempHLock or TempDisposeHandle
+	Word(0x4267);						// clr.w -(sp)          resultCode
+	Word(0x2f08);						// move.l a0,-(sp)
+	Word(0x486f); Word(0x0004);			// pea 4(sp)
+	Word(0x3f00);						// move.w d0,-(sp)
+	Word(0xa88f);						// _OSDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x4e75);						// rts
+
 	// Beige Box: bring the Finder to the front. a2 = cleared block with 0: process
 	// serial number, 8: ProcessInfoRec; returns d3 = OSErr
 	uint32 finderProc = p;
@@ -704,6 +737,10 @@ bool InstallSlotROM(void)
 	SlotROMOpenDriveProc = ROMBaseMac + ROMSize - slot_rom_size + openDriveProc;
 	SlotROMFinderProc = ROMBaseMac + ROMSize - slot_rom_size + finderProc;
 	SlotROMTestControlProc = ROMBaseMac + ROMSize - slot_rom_size + testControlProc;
+	SlotROMLaunchDone = ROMBaseMac + ROMSize - slot_rom_size + launchDone;
+	SlotROMTempMaxMemProc = ROMBaseMac + ROMSize - slot_rom_size + tempMaxMemProc;
+	SlotROMTempNewHandleProc = ROMBaseMac + ROMSize - slot_rom_size + tempNewHandleProc;
+	SlotROMTempHandleProc = ROMBaseMac + ROMSize - slot_rom_size + tempHandleProc;
 
 	// Calculate checksum
 	ChecksumSlotROM();

@@ -251,6 +251,7 @@ final class HFSVolume {
     private(set) var imagePath: String
     private(set) var readOnly: Bool
     private(set) var isSnapshot = false
+    private(set) var isDiskCopy = false
     let home: String
     private(set) var name = ""
     private(set) var freeBytes: Int64 = 0
@@ -264,11 +265,13 @@ final class HFSVolume {
         home = (NSTemporaryDirectory() as NSString).appendingPathComponent("beigebox-hfs-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
 
-        // Disk Copy 4.2 images: browse the disk inside, read-only
-        if let dc = HFSVolume.diskCopyData(path) {
-            let raw = (home as NSString).appendingPathComponent("image.dsk")
-            try dc.write(to: URL(fileURLWithPath: raw))
-            imagePath = raw
+        // Disk Copy images: browse the disk inside, read-only
+        if DiskCopy.isPacked(path) {
+            do { imagePath = try DiskCopy.convert(path, into: home) } catch {
+                try? FileManager.default.removeItem(atPath: home)
+                throw error
+            }
+            isDiskCopy = true
             readOnly = true
             isSnapshot = true
         }
@@ -306,17 +309,6 @@ final class HFSVolume {
             }
         }
         return r
-    }
-
-    static func diskCopyData(_ path: String) -> Data? {
-        guard let f = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? f.close() }
-        let h = f.readData(ofLength: 84)
-        guard h.count == 84, h[0] < 64, h[0x52] == 0x01, h[0x53] == 0x00 else { return nil }
-        let len = Int(be32(h, 0x40))
-        guard len > 0 && len < 2_000_000_000 else { return nil }
-        let d = f.readData(ofLength: len)
-        return d.count == len ? d : nil
     }
 
     func refreshInfo() throws {
