@@ -39,6 +39,7 @@
 
 #include "rom_patches.h"
 #include "scc.h"
+#include "via.h"
 
 #define DEBUG 0
 #include "debug.h"
@@ -1046,6 +1047,8 @@ static bool patch_rom_32(void)
 		// The SCC gets its own address, where its registers are emulated (see scc.cpp)
 		const bool emulate_scc = PrefsFindBool("sccemul");
 		const uint32 SCCBase = ScratchMemBase - 0x4000;
+		// So does the VIA, for its timer (see via.cpp)
+		const uint32 VIABase = SCCBase + VIA_OFFSET;
 
 		D(bug("LMGlob\tOfs/4\tBase\n"));
 		base = ROMBaseMac + UniversalInfo + ReadMacInt32(ROMBaseMac + UniversalInfo); // decoderInfoPtr
@@ -1058,11 +1061,14 @@ static bool patch_rom_32(void)
 			// Fake address only if this is not the ASC base
 			if (emulate_scc && (lmg == 0x1d8 || lmg == 0x1dc))	// SCCRd, SCCWr
 				WriteMacInt32(base + ofs*4, SCCBase);
+			else if (lmg == 0x1d4)		// VIA
+				WriteMacInt32(base + ofs*4, VIABase);
 			else if (lmg != 0xcc0)
 				WriteMacInt32(base + ofs*4, ScratchMemBase);
 		}
 		if (emulate_scc)
 			SCCInit(SCCBase);
+		VIAInit(SCCBase);
 	}
 #else
 #error System specific handling for writable ROM is required here

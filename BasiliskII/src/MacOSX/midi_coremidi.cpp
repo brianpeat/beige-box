@@ -9,6 +9,7 @@
  *  (at your option) any later version.
  */
 
+#include <atomic>
 #include <CoreMIDI/CoreMIDI.h>
 #include <CoreFoundation/CoreFoundation.h>
 
@@ -166,7 +167,7 @@ struct MIDIBridge {
 };
 
 MIDIBridge *MIDIPortBridge[2] = {NULL, NULL};
-static void (*receive_notify)(void) = NULL;
+static std::atomic<void (*)(void)> receive_notify(NULL);
 
 void MIDIBridgeSetReceiveNotify(void (*notify)(void))
 {
@@ -226,8 +227,9 @@ static void destination_read(const MIDIPacketList *list, void *ref_con, void *)
 			pkt = MIDIPacketNext(pkt);
 		}
 		pthread_mutex_unlock(&b->lock);
-		if (queued && receive_notify)
-			receive_notify();
+		void (*notify)(void) = receive_notify;
+		if (queued && notify)
+			notify();
 		return;
 	}
 	{
@@ -361,9 +363,7 @@ void MIDIBridgeDestroy(MIDIBridge *b)
 	for (int i = 0; i < 2; i++)
 		if (MIDIPortBridge[i] == b)
 			MIDIPortBridge[i] = NULL;
-	pthread_mutex_destroy(&b->direct_lock);
-	pthread_mutex_destroy(&b->lock);
-	delete b;
+	// Not freed: CoreMIDI may still be in a callback that uses it. This only happens at quit.
 }
 
 int MIDIBridgeAttach(MIDIBridge *b)

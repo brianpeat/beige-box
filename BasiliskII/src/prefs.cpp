@@ -386,7 +386,7 @@ void PrefsRemoveItem(const char *name, int index)
 
 void LoadPrefsFromStream(FILE *f)
 {
-	char line[256];
+	char line[4096];		// Disk paths can be long
 	while(fgets(line, sizeof(line), f)) {
 		// Remove newline, if present
 		int len = strlen(line);

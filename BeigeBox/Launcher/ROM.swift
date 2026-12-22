@@ -165,7 +165,12 @@ enum ROMFolder {
 
 // The names of the drives in a disk image, as the old Mac shows them. Only reads
 // a few blocks, so it's safe while the old Mac is using the image.
-func driveNames(inImage path: String) -> [String] {
+func driveNames(inImage path: String) -> [String] { drives(inImage: path).map { $0.name } }
+
+// Whether one of the drives has a System Folder that a Mac can start from
+func hasSystem(inImage path: String) -> Bool { drives(inImage: path).contains { $0.starts } }
+
+private func drives(inImage path: String) -> [(name: String, starts: Bool)] {
     guard let f = FileHandle(forReadingAtPath: path) else { return [] }
     defer { try? f.close() }
     func read(_ offset: Int, _ count: Int) -> Data? {
@@ -173,22 +178,25 @@ func driveNames(inImage path: String) -> [String] {
         else { return nil }
         return d
     }
-    // The volume's directory block: "BD" for HFS, D2D7 for MFS, with the name at 36
-    func name(_ start: Int) -> String? {
-        guard let d = read(start + 1024, 64), [0x4244, 0xd2d7].contains(be16(d, 0)) else { return nil }
+    // The volume's directory block: "BD" for HFS, D2D7 for MFS, with the name at 36 and,
+    // for HFS, the System Folder's number at 92. A disk that starts a Mac also has boot blocks ("LK").
+    func drive(_ start: Int) -> (name: String, starts: Bool)? {
+        guard let d = read(start + 1024, 96), [0x4244, 0xd2d7].contains(be16(d, 0)) else { return nil }
         let length = Int(d[36])
         guard (1...27).contains(length) else { return nil }
-        return String(data: d[37..<(37 + length)], encoding: .macOSRoman)
+        guard let name = String(data: d[37..<(37 + length)], encoding: .macOSRoman) else { return nil }
+        let boot = read(start, 2).map { be16($0, 0) == 0x4c4b } ?? false
+        return (name, boot && be16(d, 0) == 0x4244 && be32(d, 92) != 0)
     }
-    if let n = name(0) { return [n] }
-    if let h = read(0, 84), be16(h, 82) == 0x0100, let n = name(84) { return [n] }       // Disk Copy 4.2 image
+    if let n = drive(0) { return [n] }
+    if let h = read(0, 84), be16(h, 82) == 0x0100, let n = drive(84) { return [n] }       // Disk Copy 4.2 image
     // A partition map ("PM"), as on hard disks and CDs
-    var found: [String] = []
+    var found: [(name: String, starts: Bool)] = []
     var i = 1, count = 1
     while i <= min(count, 64), let p = read(i * 512, 512), be16(p, 0) == 0x504d {
         count = be32(p, 4)
         let type = String(decoding: p[48..<80].prefix { $0 != 0 }, as: UTF8.self)
-        if type == "Apple_HFS", let n = name(be32(p, 8) * 512) { found.append(n) }
+        if type == "Apple_HFS", let n = drive(be32(p, 8) * 512) { found.append(n) }
         i += 1
     }
     return found

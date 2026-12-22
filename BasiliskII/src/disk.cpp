@@ -75,8 +75,8 @@ const uint8 DiskIcon[258] = {
 
 // Struct for each drive
 struct disk_drive_info {
-	disk_drive_info() : num(0), fh(NULL), start_byte(0), read_only(false), status(0), slot(false) {}
-	disk_drive_info(void *fh_, bool ro) : num(0), fh(fh_), read_only(ro), status(0), slot(false) {}
+	disk_drive_info() : num(0), fh(NULL), start_byte(0), num_blocks(0), to_be_mounted(false), read_only(false), status(0), slot(false) {}
+	disk_drive_info(void *fh_, bool ro) : num(0), fh(fh_), start_byte(0), num_blocks(0), to_be_mounted(false), read_only(ro), status(0), slot(false) {}
 
 	void close_fh(void) { Sys_close(fh); }
 

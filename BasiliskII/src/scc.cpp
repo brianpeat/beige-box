@@ -12,11 +12,14 @@
  *  the register pointer, write/read registers, receive and transmit data,
  *  interrupt enables, interrupt pending bits, and the status-modified vector
  *  read from channel B's RR2 that the Mac ROM uses to dispatch through
- *  Lvl2DT. Clocks and synchronous (SDLC/LocalTalk) modes are not modeled.
+ *  Lvl2DT. Synchronous (SDLC/LocalTalk) modes are not modeled.
  *
- *  Transmit timing is: a byte is handed to the MIDI bridge at once, but the
- *  transmit buffer stays busy for one MIDI byte time (320 us at 31250 baud)
- *  before it reports empty and raises its interrupt. Real software depends on
+ *  Bytes go to the port's MIDI bridge or to a real serial device (SerialLink),
+ *  which also gets the speed and format that the registers ask for.
+ *
+ *  Transmit timing is: a byte is handed over at once, but the transmit buffer
+ *  stays busy for one byte time (320 us for MIDI at 31250 baud) before it
+ *  reports empty and raises its interrupt. Real software depends on
  *  that delay; an instant "buffer empty" interrupt races with code that
  *  updates its own state right after writing a byte, and can hang it.
  */
@@ -31,10 +34,12 @@
 #include "cpu_emulation.h"
 #include "main.h"
 #include "scc.h"
+#include "via.h"
 
 #ifdef HAVE_FRAMEWORK_COREMIDI
 #include "midi_coremidi.h"
 #endif
+#include "serial_link.h"
 
 #define DEBUG 0
 #include "debug.h"
@@ -56,12 +61,13 @@ struct Channel {
 	uint64 tx_done_ns;		// When the byte in transmission finishes
 	uint64 rx_next_ns;		// Earliest time the next received byte may arrive
 	bool ext_ip;			// External/status interrupt pending
+	uint64 byte_time_ns;	// Time to transmit or receive one character
 	int port;				// Mac serial port (0 = modem, 1 = printer)
 };
 
 Channel chan[2];
 
-const uint64 BYTE_TIME_NS = 320000;	// 10 bits at 31250 baud
+const uint64 MIDI_BYTE_TIME_NS = 320000;	// 10 bits at 31250 baud
 
 uint64 now_ns(void)
 {
@@ -94,13 +100,7 @@ void *timer_func(void *)
 			pthread_mutex_lock(&timer_lock);
 			continue;
 		}
-		struct timespec ts;
-		clock_gettime(CLOCK_REALTIME, &ts);
-		uint64 wait = timer_deadline - now;
-		uint64 nsec = ts.tv_nsec + wait;
-		ts.tv_sec += nsec / 1000000000ULL;
-		ts.tv_nsec = nsec % 1000000000ULL;
-		pthread_cond_timedwait(&timer_cond, &timer_lock, &ts);
+		CondWaitNs(&timer_cond, &timer_lock, timer_deadline - now);
 	}
 	pthread_mutex_unlock(&timer_lock);
 	return NULL;
@@ -137,19 +137,91 @@ inline int rx_int_mode(const Channel &c) { return (c.wr[1] >> 3) & 3; }
 inline MIDIBridge *bridge_for(const Channel &c) { return MIDIPortBridge[c.port]; }
 #endif
 
-void schedule_wakeup(uint64 when);
-uint64 now_ns(void);
-
-// Move the next received byte from the bridge into the receive buffer.
-// Bytes arrive no faster than a real MIDI cable delivers them.
-void poll_receive(Channel &c)
+bool port_connected(const Channel &c)
 {
 #ifdef HAVE_FRAMEWORK_COREMIDI
-	MIDIBridge *b = bridge_for(c);
-	if (b == NULL)
+	if (bridge_for(c))
+		return true;
+#endif
+	return SerialPortLink[c.port] != NULL;
+}
+
+void port_send(const Channel &c, uint8 v)
+{
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	MIDIBridgeSend(bridge_for(c), &v, 1);
+#endif
+	SerialLinkSend(SerialPortLink[c.port], v);
+}
+
+bool port_receive(const Channel &c, unsigned char *v)
+{
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	if (MIDIBridgeReceive(bridge_for(c), v))
+		return true;
+#endif
+	return SerialLinkReceive(SerialPortLink[c.port], v);
+}
+
+void port_flush_receive(const Channel &c)
+{
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	MIDIBridgeFlushReceive(bridge_for(c));
+#endif
+	SerialLinkFlushReceive(SerialPortLink[c.port]);
+}
+
+// Speed that the clock registers ask for
+unsigned baud_rate(const Channel &c)
+{
+	const unsigned CLOCK = 3672000;		// Hz, for the chip and its rate generator
+	const unsigned MIDI = 31250;
+	static const unsigned divisors[4] = {1, 16, 32, 64};
+	unsigned divisor = divisors[c.wr[4] >> 6];
+	unsigned baud;
+	switch ((c.wr[11] >> 5) & 3) {		// Receive clock source
+		case 0:							// RTxC pin: the fixed clock
+			baud = CLOCK / divisor;
+			break;
+		case 2:							// Baud rate generator
+			baud = CLOCK / (2 * divisor * ((c.wr[13] << 8 | c.wr[12]) + 2));
+			break;
+		default:						// TRxC pin: a MIDI interface supplies the clock
+			return MIDI;
+	}
+	// Not possible with a serial line, so the clocks aren't set up yet
+	return baud > 250000 || baud < 50 ? MIDI : SerialLinkNearestBaud(baud);
+}
+
+// Pass the line settings on to a real serial device
+void update_line(Channel &c)
+{
+	SerialLink *link = SerialPortLink[c.port];
+	if (link == NULL)
+		return;
+	static const int sizes[4] = {5, 7, 6, 8};
+	SerialLinkConfig s;
+	int stop = (c.wr[4] >> 2) & 3;		// 0 = synchronous mode (LocalTalk)
+	s.enabled = stop != 0 && ((c.wr[3] & 0x01) || (c.wr[5] & 0x08));
+	s.baud = baud_rate(c);
+	s.data_bits = sizes[(c.wr[5] >> 5) & 3];
+	if (!(c.wr[5] & 0x08))				// Transmitter off: the receiver's size counts
+		s.data_bits = sizes[c.wr[3] >> 6];
+	s.parity = !(c.wr[4] & 0x01) ? 0 : (c.wr[4] & 0x02) ? 2 : 1;
+	s.two_stop_bits = stop == 3;
+	int bits = 1 + s.data_bits + (s.parity ? 1 : 0) + (s.two_stop_bits ? 2 : 1);
+	c.byte_time_ns = (uint64)bits * 1000000000ULL / s.baud;
+	SerialLinkConfigure(link, s);
+}
+
+// Move the next received byte from the bridge into the receive buffer.
+// Bytes arrive no faster than a real cable delivers them.
+void poll_receive(Channel &c)
+{
+	if (!port_connected(c))
 		return;
 	if (!rx_enabled(c)) {
-		MIDIBridgeFlushReceive(b);	// Receiver off: input is lost, as on real hardware
+		port_flush_receive(c);		// Receiver off: input is lost, as on real hardware
 		return;
 	}
 	if (!c.rx_avail) {
@@ -159,13 +231,12 @@ void poll_receive(Channel &c)
 			return;
 		}
 		unsigned char byte;
-		if (MIDIBridgeReceive(b, &byte)) {
+		if (port_receive(c, &byte)) {
 			c.rx_data = byte;
 			c.rx_avail = true;
-			c.rx_next_ns = now + BYTE_TIME_NS;
+			c.rx_next_ns = now + c.byte_time_ns;
 		}
 	}
-#endif
 }
 
 bool rx_ip(const Channel &c)
@@ -220,9 +291,9 @@ void reset_channel(Channel &c, bool hardware)
 	c.wr[4] = 0x04;			// 1 stop bit
 	c.wr[11] = 0x08;
 	c.wr[14] = 0x20;
-#ifdef HAVE_FRAMEWORK_COREMIDI
-	MIDIBridgeFlushReceive(bridge_for(c));
-#endif
+	c.byte_time_ns = MIDI_BYTE_TIME_NS;
+	port_flush_receive(c);
+	update_line(c);
 }
 
 uint8 read_rr2_b(void)
@@ -296,16 +367,14 @@ uint8 read_register(int ch, int r)
 void write_data(Channel &c, uint8 v)
 {
 	if (c.wr[5] & 0x08) {		// Transmitter enabled
-#ifdef HAVE_FRAMEWORK_COREMIDI
-		MIDIBridgeSend(bridge_for(c), &v, 1);
-#endif
+		port_send(c, v);
 	}
 	// The buffer stays busy for one byte time, then reports empty
 	uint64 now = now_ns();
 	uint64 start = (c.tx_busy && c.tx_done_ns > now) ? c.tx_done_ns : now;
 	c.tx_busy = true;
 	c.tx_ip = false;
-	c.tx_done_ns = start + BYTE_TIME_NS;
+	c.tx_done_ns = start + c.byte_time_ns;
 	schedule_wakeup(c.tx_done_ns);
 }
 
@@ -351,11 +420,16 @@ void write_register(int ch, int r, uint8 v)
 		}
 		case 3:
 			c.wr[3] = v;
+			update_line(c);
 			poll_receive(c);
 			update_irq();
 			return;
 		case 8:					// Transmit buffer
 			write_data(c, v);
+			return;
+		case 4: case 5: case 11: case 12: case 13:	// Format and speed
+			c.wr[r] = v;
+			update_line(c);
 			return;
 		default:
 			c.wr[r] = v;
@@ -365,7 +439,7 @@ void write_register(int ch, int r, uint8 v)
 
 void receive_notify(void)
 {
-	// Called on a CoreMIDI thread: let the CPU thread look at the new data
+	// Called on a CoreMIDI or serial link thread: let the CPU thread look at the new data
 	TriggerInterrupt();
 }
 
@@ -386,6 +460,7 @@ void SCCInit(uint32 base_mac)
 #ifdef HAVE_FRAMEWORK_COREMIDI
 	MIDIBridgeSetReceiveNotify(receive_notify);
 #endif
+	SerialLinkSetReceiveNotify(receive_notify);
 	timer_quit = false;
 	if (!timer_thread_active)
 		timer_thread_active = (pthread_create(&timer_thread, NULL, timer_func, NULL) == 0);
@@ -407,6 +482,7 @@ void SCCExit(void)
 #ifdef HAVE_FRAMEWORK_COREMIDI
 	MIDIBridgeSetReceiveNotify(NULL);
 #endif
+	SerialLinkSetReceiveNotify(NULL);
 }
 
 void SCCReset(void)
@@ -458,6 +534,9 @@ bool SCCInterruptPending(void)
 	poll_receive(chan[CHAN_B]);
 	update_tx(chan[CHAN_A]);
 	update_tx(chan[CHAN_B]);
+	for (const Channel &c : chan)
+		if (c.tx_busy)
+			schedule_wakeup(c.tx_done_ns);	// Only the earliest was kept
 	return highest_pending() != INT_NONE;
 }
 

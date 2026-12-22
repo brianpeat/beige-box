@@ -256,18 +256,31 @@ static void convert_disk_copy_and_mount(NSString *path)
 static void convert_and_mount(NSString *path)
 {
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		NSString *out = [converted_folder() stringByAppendingPathComponent:
-			[path.lastPathComponent.stringByDeletingPathExtension stringByAppendingPathExtension:@"cdr"]];
+		// The same file gives the same disk; a different one with the same name doesn't
+		NSDictionary *info = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+		unsigned long long key = 14695981039346656037ull;		// FNV-1a
+		NSString *what = [NSString stringWithFormat:@"%@|%llu|%f", path, info.fileSize,
+			info.fileModificationDate.timeIntervalSince1970];
+		for (const char *p = what.UTF8String; *p; p++)
+			key = (key ^ (uint8)*p) * 1099511628211ull;
+		NSString *out = [converted_folder() stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %08x.cdr",
+			path.lastPathComponent.stringByDeletingPathExtension, (unsigned)(key ^ key >> 32)]];
+		// Under another name until it's complete
+		NSString *part = [converted_folder() stringByAppendingPathComponent:
+			[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"cdr"]];
 		if (![[NSFileManager defaultManager] fileExistsAtPath:out]) {
 			NSTask *t = [[NSTask alloc] init];
 			t.launchPath = @"/usr/bin/hdiutil";
-			t.arguments = @[@"convert", path, @"-format", @"UDTO", @"-quiet", @"-o", out];
+			t.arguments = @[@"convert", path, @"-format", @"UDTO", @"-quiet", @"-o", part];
 			@try {
 				[t launch];
 				[t waitUntilExit];
 			} @catch (NSException *e) {
 			}
-			if (t.terminationStatus != 0 || ![[NSFileManager defaultManager] fileExistsAtPath:out]) {
+			if (t.terminationStatus == 0)
+				rename(part.fileSystemRepresentation, out.fileSystemRepresentation);
+			if (![[NSFileManager defaultManager] fileExistsAtPath:out]) {
+				[[NSFileManager defaultManager] removeItemAtPath:part error:nil];
 				show_alert(@"Could not convert the disk image",
 					[NSString stringWithFormat:@"%@ could not be converted to a plain disk image.", path.lastPathComponent]);
 				return;
@@ -315,11 +328,15 @@ void BeigeBoxHandleDrop(const char *cpath)
 	@autoreleasepool {
 		NSString *path = [NSString stringWithUTF8String:cpath];
 		bool option = ([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0;
-		BOOL dir = NO;
-		[[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir];
-		if (!dir && !option && mount_image(path, false))
-			return;
-		copy_to_shared(path);
+		// Looking into an image can take a while, and the old Mac runs on this thread
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			@autoreleasepool {
+				BOOL dir = NO;
+				[[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir];
+				if (dir || option || !mount_image(path, false))
+					copy_to_shared(path);
+			}
+		});
 	}
 }
 
@@ -621,9 +638,10 @@ static void restore_position(NSWindow *w)
 
 static void watch_position(NSWindow *w)
 {
-	if (move_observer)
+	if (move_observer) {
 		[[NSNotificationCenter defaultCenter] removeObserver:move_observer];
 		[move_observer release];
+	}
 	move_observer = [[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidMoveNotification
 		object:w queue:nil usingBlock:^(NSNotification *note) {
 			NSWindow *win = (NSWindow *)note.object;
@@ -656,7 +674,9 @@ static void set_view_opaque(NSView *v, bool opaque)
 
 void BeigeBoxKeepSeeThrough(void)
 {
-	set_view_opaque(emulator_window.contentView, false);
+	@autoreleasepool {
+		set_view_opaque(emulator_window.contentView, false);
+	}
 }
 
 void BeigeBoxSetCoherenceWindow(bool on)
@@ -725,6 +745,8 @@ void BeigeBoxWindowCreated(void *nswindow)
 			restore_position(w);
 			watch_position(w);
 		}
+		[w retain];
+		[emulator_window release];
 		emulator_window = w;
 		add_titlebar_buttons(w);
 	}
@@ -732,6 +754,8 @@ void BeigeBoxWindowCreated(void *nswindow)
 
 static void add_titlebar_buttons(NSWindow *w)
 {
+	if (!(w.styleMask & NSWindowStyleMaskTitled))
+		return;		// Full screen: it can't have any, and asking is an error
 	@autoreleasepool {
 		for (NSTitlebarAccessoryViewController *c in w.titlebarAccessoryViewControllers)
 			if ([c.identifier isEqualToString:@"beigebox"])

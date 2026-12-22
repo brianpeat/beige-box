@@ -61,7 +61,18 @@ enum {
 	regs.spcflags = (m); \
 } while (0)
 
-#if !(ENABLE_EXCLUSIVE_SPCFLAGS)
+#if defined(__APPLE__)
+
+/* The timer, serial and MIDI threads set flags while the CPU thread clears others */
+#define SPCFLAGS_SET(m) do { \
+	__atomic_fetch_or(&regs.spcflags, (m), __ATOMIC_SEQ_CST); \
+} while (0)
+
+#define SPCFLAGS_CLEAR(m) do { \
+	__atomic_fetch_and(&regs.spcflags, ~(m), __ATOMIC_SEQ_CST); \
+} while (0)
+
+#elif !(ENABLE_EXCLUSIVE_SPCFLAGS)
 
 #define SPCFLAGS_SET(m) do { \
 	regs.spcflags |= (m); \

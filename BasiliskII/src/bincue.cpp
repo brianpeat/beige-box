@@ -1146,7 +1146,11 @@ void MixAudio_bincue(uint8 *stream, int dest_stream_len)
 				int volume = player->volume_mono;
 				// Apply 60% volume while scanning (ff/reverse)
 				if (player->scanning) volume = volume * 3 / 5;
+#if SDL_VERSION_ATLEAST(2,0,0)
+				SDL_MixAudioFormat(stream, converted, o.format, dest_stream_len, volume);
+#else
 				SDL_MixAudio(stream, converted, dest_stream_len, volume);
+#endif
 			}
 #endif
 		}

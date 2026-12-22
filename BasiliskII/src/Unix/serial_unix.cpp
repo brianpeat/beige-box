@@ -47,6 +47,7 @@
 #include "prefs.h"
 #include "serial.h"
 #include "serial_defs.h"
+#include "serial_link.h"
 
 extern "C" {
 #include "sshpty.h"
@@ -100,6 +101,8 @@ public:
 		pid = 0;
 		input_thread_active = output_thread_active = false;
 		midi_bridge = NULL;
+		link = NULL;
+		baud = 9600;
 
 		// "midi" or "midi:<name>" bridges the port to CoreMIDI virtual ports
 		if (dev && (!strcmp(dev, "midi") || !strncmp(dev, "midi:", 5))) {
@@ -115,6 +118,9 @@ public:
 #else
 			printf("WARNING: MIDI serial ports are not supported in this build\n");
 #endif
+		} else if (dev && *dev && dev[0] != '|') {
+			link = SerialLinkCreate(dev);
+			SerialPortLink[port_index] = link;
 		}
 
 		Set_pthread_attr(&thread_attr, 2);
@@ -126,6 +132,7 @@ public:
 #ifdef HAVE_FRAMEWORK_COREMIDI
 		MIDIBridgeDestroy(midi_bridge);
 #endif
+		SerialLinkDestroy(link);
 	}
 
 	virtual int16 open(uint16 config);
@@ -139,6 +146,9 @@ private:
 	bool open_pty(void);
 	bool configure(uint16 config);
 	void set_handshake(uint32 s, bool with_dtr);
+	void apply_mode(void) { SerialLinkApply(fd, &mode, baud); }
+	void claim(void);
+	void close_device(void);
 	void wake_workers(void);
 	void drain_wake_pipe(void);
 	bool wait_for_io(short events);
@@ -169,7 +179,9 @@ private:
 	sem_t output_signal;				// Signal for output thread: execute command
 	uint32 output_pb;					// Command parameter for output thread
 
-	struct termios mode;				// Terminal configuration
+	struct termios mode;				// Terminal configuration, except the speed
+	unsigned baud;						// Speed
+	SerialLink *link;					// Real serial device (protocol == serial)
 
 #ifdef HAVE_FRAMEWORK_COREMIDI
 	MIDIBridge *midi_bridge;			// CoreMIDI virtual ports (protocol == midi)
@@ -234,7 +246,7 @@ int16 XSERDPort::open(uint16 config)
 	}
 	else {
 		// Device special file
-		fd = ::open(device_name, O_RDWR);
+		fd = SerialLinkOpen(link);
 		if (fd < 0)
 			goto open_error;
 
@@ -258,11 +270,14 @@ int16 XSERDPort::open(uint16 config)
 		if (tcgetattr(fd, &mode) < 0)
 			goto open_error;
 		cfmakeraw(&mode);
-		mode.c_cflag |= HUPCL;
+		mode.c_cflag |= HUPCL | CLOCAL | CREAD;
 		mode.c_cc[VMIN] = 1;
 		mode.c_cc[VTIME] = 0;
-		tcsetattr(fd, TCSAFLUSH, &mode);
+		tcsetattr(fd, TCSANOW, &mode);		// Not TCSAFLUSH: it waits for a device that is off
+		tcflush(fd, TCIFLUSH);
 	}
+	if (link)
+		SerialLinkClaim(link);
 	configure(config);
 
 	// Use non-blocking I/O with poll() so KillIO/close() can wake blocked workers
@@ -318,10 +333,7 @@ open_error:
 			wake_pipe[i] = -1;
 		}
 	}
-	if (fd >= 0) {
-		::close(fd);
-		fd = -1;
-	}
+	close_device();
 #ifdef HAVE_FRAMEWORK_COREMIDI
 	if (protocol == midi)
 		MIDIBridgeDetach(midi_bridge);
@@ -337,6 +349,7 @@ open_error:
 int16 XSERDPort::prime_in(uint32 pb, uint32 dce)
 {
 	// Send input command to input_thread
+	claim();
 	read_done = false;
 	read_pending = true;
 	input_pb = pb;
@@ -353,6 +366,7 @@ int16 XSERDPort::prime_in(uint32 pb, uint32 dce)
 int16 XSERDPort::prime_out(uint32 pb, uint32 dce)
 {
 	// Send output command to output_thread
+	claim();
 	write_done = false;
 	write_pending = true;
 	output_pb = pb;
@@ -417,49 +431,20 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 			if (protocol != serial)
 				return noErr;
 			uint16 rate = ReadMacInt16(pb + csParam);
-			speed_t baud_rate;
-			if (rate <= 50) {
-				rate = 50; baud_rate = B50;
-			} else if (rate <= 75) {
-				rate = 75; baud_rate = B75;
-			} else if (rate <= 110) {
-				rate = 110; baud_rate = B110;
-			} else if (rate <= 134) {
-				rate = 134; baud_rate = B134;
-			} else if (rate <= 150) {
-				rate = 150; baud_rate = B150;
-			} else if (rate <= 200) {
-				rate = 200; baud_rate = B200;
-			} else if (rate <= 300) {
-				rate = 300; baud_rate = B300;
-			} else if (rate <= 600) {
-				rate = 600; baud_rate = B600;
-			} else if (rate <= 1200) {
-				rate = 1200; baud_rate = B1200;
-			} else if (rate <= 1800) {
-				rate = 1800; baud_rate = B1800;
-			} else if (rate <= 2400) {
-				rate = 2400; baud_rate = B2400;
-			} else if (rate <= 4800) {
-				rate = 4800; baud_rate = B4800;
-			} else if (rate <= 9600) {
-				rate = 9600; baud_rate = B9600;
-			} else if (rate <= 19200) {
-				rate = 19200; baud_rate = B19200;
-			} else if (rate <= 38400) {
-				rate = 38400; baud_rate = B38400;
-			} else if (rate <= 57600) {
-				rate = 57600; baud_rate = B57600;
-			} else {
-				// Just for safety in case someone wants a rate between 57600 and 65535
-				rate = 57600; baud_rate = B57600;
-			}
+			if (rate < 50)
+				rate = 50;
 			WriteMacInt16(pb + csParam, rate);
-			cfsetispeed(&mode, baud_rate);
-			cfsetospeed(&mode, baud_rate);
-			tcsetattr(fd, TCSANOW, &mode);
+			baud = SerialLinkNearestBaud(rate);
+			apply_mode();
 			return noErr;
 		}
+
+		case kSERDClockMIDI:	// The interface supplies the clock for MIDI's speed
+			if (protocol != serial)
+				return noErr;
+			baud = 31250;
+			apply_mode();
+			return noErr;
 
 		case kSERDHandshake:
 		case kSERDHandshakeRS232:
@@ -473,7 +458,7 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 				mode.c_cflag &= ~HUPCL;
 			else
 				mode.c_cflag |= HUPCL;
-			tcsetattr(fd, TCSANOW, &mode);
+			apply_mode();
 			return noErr;
 
 		case kSERDAssertDTR: {
@@ -520,18 +505,16 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 		case kSERD115KBaud:
 			if (protocol != serial)
 				return noErr;
-			cfsetispeed(&mode, B115200);
-			cfsetospeed(&mode, B115200);
-			tcsetattr(fd, TCSANOW, &mode);
+			baud = 115200;
+			apply_mode();
 			return noErr;
 
 		case kSERD230KBaud:
 		case kSERDSetHighSpeed:
 			if (protocol != serial)
 				return noErr;
-			cfsetispeed(&mode, B230400);
-			cfsetospeed(&mode, B230400);
-			tcsetattr(fd, TCSANOW, &mode);
+			baud = 230400;
+			apply_mode();
 			return noErr;
 
 		default:
@@ -549,7 +532,8 @@ int16 XSERDPort::status(uint32 pb, uint32 dce, uint16 code)
 {
 	switch (code) {
 		case kSERDInputCount: {
-			int num;
+			claim();
+			int num = 0;
 			ioctl(fd, FIONREAD, &num);
 			WriteMacInt32(pb + csParam, num);
 			return noErr;
@@ -619,9 +603,7 @@ int16 XSERDPort::close()
 			wake_pipe[i] = -1;
 		}
 	}
-	if (fd >= 0)
-		::close(fd);
-	fd = -1;
+	close_device();
 #ifdef HAVE_FRAMEWORK_COREMIDI
 	if (protocol == midi)
 		MIDIBridgeDetach(midi_bridge);
@@ -633,6 +615,33 @@ int16 XSERDPort::close()
 	pid = 0;
 
 	return noErr;
+}
+
+
+/*
+ *  Close the device
+ */
+
+void XSERDPort::close_device(void)
+{
+	if (fd < 0)
+		return;
+	if (link)
+		SerialLinkClose(link);
+	else
+		::close(fd);
+	fd = -1;
+}
+
+
+/*
+ *  The driver uses the port: take it back if a program has used the serial chip
+ */
+
+void XSERDPort::claim(void)
+{
+	if (link && SerialLinkClaim(link))
+		apply_mode();
 }
 
 
@@ -695,6 +704,7 @@ bool XSERDPort::configure(uint16 config)
 	D(bug(" configure %04x\n", config));
 	if (protocol != serial)
 		return true;
+	claim();
 
 	// Set number of stop bits
 	switch (config & 0xc000) {
@@ -712,17 +722,17 @@ bool XSERDPort::configure(uint16 config)
 	switch (config & 0x3000) {
 		case noParity:
 			mode.c_iflag &= ~INPCK;
-			mode.c_oflag &= ~PARENB;
+			mode.c_cflag &= ~PARENB;
 			break;
 		case oddParity:
 			mode.c_iflag |= INPCK;
-			mode.c_oflag |= PARENB;
-			mode.c_oflag |= PARODD;
+			mode.c_cflag |= PARENB;
+			mode.c_cflag |= PARODD;
 			break;
 		case evenParity:
 			mode.c_iflag |= INPCK;
-			mode.c_oflag |= PARENB;
-			mode.c_oflag &= ~PARODD;
+			mode.c_cflag |= PARENB;
+			mode.c_cflag &= ~PARODD;
 			break;
 		default:
 			return false;
@@ -744,26 +754,9 @@ bool XSERDPort::configure(uint16 config)
 			break;
 	}
 
-	// Set baud rate
-	speed_t baud_rate;
-	switch (config & 0x03ff) {
-		case baud150: baud_rate = B150; break;
-		case baud300: baud_rate = B300; break;
-		case baud600: baud_rate = B600; break;
-		case baud1200: baud_rate = B1200; break;
-		case baud1800: baud_rate = B1800; break;
-		case baud2400: baud_rate = B2400; break;
-		case baud4800: baud_rate = B4800; break;
-		case baud9600: baud_rate = B9600; break;
-		case baud19200: baud_rate = B19200; break;
-		case baud38400: baud_rate = B38400; break;
-		case baud57600: baud_rate = B57600; break;
-		default:
-			return false;
-	}
-	cfsetispeed(&mode, baud_rate);
-	cfsetospeed(&mode, baud_rate);
-	tcsetattr(fd, TCSANOW, &mode);
+	// Set baud rate: the config word holds the value for the serial chip's rate generator
+	baud = SerialLinkNearestBaud(114750 / ((config & 0x03ff) + 2));
+	apply_mode();
 	return true;
 }
 
@@ -793,7 +786,7 @@ void XSERDPort::set_handshake(uint32 s, bool with_dtr)
 	}
 
 	D(bug(" %sware flow control\n", mode.c_cflag & CRTSCTS ? "hard" : "soft"));
-	tcsetattr(fd, TCSANOW, &mode);
+	apply_mode();
 }
 
 
@@ -866,21 +859,29 @@ void *XSERDPort::input_func(void *arg)
 		void *buf = Mac2HostAddr(ReadMacInt32(s->input_pb + ioBuffer));
 		uint32 length = ReadMacInt32(s->input_pb + ioReqCount);
 		D(bug("input_func waiting for %ld bytes of data...\n", length));
-		int32 actual = 0;
+		int32 actual = 0, total = 0;
 		if (length > 0) {
 			for (;;) {
 				if (s->io_killed || s->quitting)
 					break;
-				actual = (int32)read(s->fd, buf, length);
+				actual = (int32)read(s->fd, (uint8 *)buf + total, length - total);
 				if (actual < 0 && errno == EINTR)
 					continue;
 				if (actual < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+					actual = 0;
 					if (!s->wait_for_io(POLLIN))
 						break;
 					continue;
 				}
-				break;
+				if (actual <= 0)
+					break;
+				total += actual;
+				// As on a real Mac, a read from a device completes when it has everything
+				if (s->protocol != serial || total >= (int32)length)
+					break;
 			}
+			if (actual >= 0)
+				actual = total;
 		}
 		D(bug(" %ld bytes received\n", actual));
 
@@ -902,7 +903,7 @@ void *XSERDPort::input_func(void *arg)
 		if (s->io_killed) {
 
 			WriteMacInt16(s->input_pb + ioResult, uint16(abortErr));
-			WriteMacInt32(s->input_pb + ioActCount, 0);
+			WriteMacInt32(s->input_pb + ioActCount, total);
 			s->read_pending = s->read_done = false;
 
 		} else {

@@ -160,9 +160,12 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
 
         for (p, n, def) in [(modemPopup, modemName, "Midi Mac Modem Port"),
                             (printerPopup, printerName, "Midi Mac Printer Port")] {
-            p.addItems(withTitles: ["MIDI", "Off"])
             p.target = self
             p.action = #selector(portChanged)
+            p.widthAnchor.constraint(lessThanOrEqualToConstant: 280).isActive = true
+            // Show an adapter that was plugged in after the window opened
+            NotificationCenter.default.addObserver(self, selector: #selector(portMenuOpens(_:)),
+                                                   name: NSPopUpButton.willPopUpNotification, object: p)
             n.placeholderString = def
             n.widthAnchor.constraint(equalToConstant: 220).isActive = true
         }
@@ -225,7 +228,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         let communicationTab = grid([
             [label("Modem port:"), row([modemPopup, modemName])],
             [label("Printer port:"), row([printerPopup, printerName])],
-            [empty, note("MIDI ports appear in your Mac's MIDI apps under these names.")],
+            [empty, note("A MIDI port appears in your Mac's MIDI apps under the name shown here. A USB serial adapter connects real hardware instead, such as a synthesizer or a modem. Plug it straight into your Mac: some lose data through a dock or hub.")],
             [label("Network:"), networkCheck],
             [empty, proxyCheck],
             [empty, note("Lets Netscape and other old browsers open today's sites. In the browser, set the HTTP proxy to 10.0.2.2, port 8765, then open http://beigebox/ to start. Secure sites work too: type http:// instead of https://.")],
@@ -362,13 +365,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     func loadPort(_ v: String?, _ popup: NSPopUpButton, _ name: NSTextField) {
-        guard let v = v, !v.isEmpty else { popup.selectItem(at: 1); return }
-        if v == "midi" { popup.selectItem(at: 0); return }
-        if v.hasPrefix("midi:") { popup.selectItem(at: 0); name.stringValue = String(v.dropFirst(5)); return }
-        // Some other device (a host serial port): keep it as an extra choice
-        popup.addItem(withTitle: "Other: \(v)")
-        popup.lastItem?.representedObject = v
-        popup.selectItem(at: popup.numberOfItems - 1)
+        fillPortMenu(popup, selected: v)
+        if let v = v, v.hasPrefix("midi:") { name.stringValue = String(v.dropFirst(5)) }
     }
 
     func portValue(_ popup: NSPopUpButton, _ name: NSTextField) -> [String] {
@@ -402,23 +400,30 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             alert("Check the ports to forward", "Write each one as two numbers, such as 8080:80, with commas between them.")
             return
         }
+        let modem = portValue(modemPopup, modemName), printer = portValue(printerPopup, printerName)
+        if modem == printer, let port = modem.first, port.hasPrefix("/dev/") {
+            tabs.selectTabViewItem(withIdentifier: "Communication")
+            alert("Choose two different adapters", "The modem port and the printer port can\u{2019}t share one adapter. Turn one of them off, or choose MIDI for it.")
+            return
+        }
         let size = sizePopup.titleOfSelectedItem!.replacingOccurrences(of: " × ", with: "/")
         // Renaming a machine renames its folder
         var target = machine
         if let m = machine {
             let newName = Machine.cleanName(nameField.stringValue)
             if newName != m.name {
-                if running {
+                if running || Machine.runningProcesses()[m.prefsPath] != nil {
                     alert("Can't rename a running Mac", "Shut down \(m.name) first, then rename it.")
                     return
                 }
                 let dest = Machine(name: newName)
-                if FileManager.default.fileExists(atPath: dest.folder) {
+                let onlyCase = newName.lowercased() == m.name.lowercased()
+                if !onlyCase && FileManager.default.fileExists(atPath: dest.folder) {
                     alert("That name is taken", "Another machine is already called \(newName).")
                     return
                 }
                 do {
-                    try FileManager.default.moveItem(atPath: m.folder, toPath: dest.folder)
+                    if rename(m.folder, dest.folder) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
                 } catch {
                     alert("Could not rename", error.localizedDescription)
                     return
@@ -446,8 +451,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             ("screen", ["\(modePopup.indexOfSelectedItem == 1 ? "dga" : "win")/\(size)"]),
             ("displaycolordepth", ["\(depths[depthPopup.indexOfSelectedItem].1)"]),
             ("mousewheelmode", [["3", "1", "0", "2"][max(wheelPopup.indexOfSelectedItem, 0)]]),
-            ("seriala", portValue(modemPopup, modemName)),
-            ("serialb", portValue(printerPopup, printerName)),
+            ("seriala", modem),
+            ("serialb", printer),
             ("ether", networkCheck.state == .on ? ["slirp"] : []),
             ("webproxy", [proxyCheck.state == .on ? "true" : "false"]),
         ])
@@ -651,9 +656,14 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         for r in lowRows { r.isHidden = mb <= 16 }     // Below that there's nothing to choose
     }
 
+    @objc func portMenuOpens(_ n: Notification) {
+        guard let popup = n.object as? NSPopUpButton else { return }
+        fillPortMenu(popup, selected: portValue(popup, popup === modemPopup ? modemName : printerName).first)
+    }
+
     @objc func portChanged() {
-        modemName.isEnabled = modemPopup.indexOfSelectedItem == 0
-        printerName.isEnabled = printerPopup.indexOfSelectedItem == 0
+        modemName.isHidden = modemPopup.indexOfSelectedItem != 0
+        printerName.isHidden = printerPopup.indexOfSelectedItem != 0
     }
 
     @objc func toggleReadOnly(_ sender: NSButton) {

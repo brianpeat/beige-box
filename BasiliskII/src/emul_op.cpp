@@ -24,6 +24,8 @@
 #include "sysdeps.h"
 #include "cpu_emulation.h"
 #include "main.h"
+#include "scc.h"
+#include "via.h"
 #include "macos_util.h"
 #include "rom_patches.h"
 #include "rsrc_patches.h"
@@ -91,8 +93,11 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			tick_inhibit = true;
 			VideoGuestReset();
 			ScrollReset();
+			SCCReset();
+			VIAReset();
 			LowLaunchReset();
 			DiskGuestReset();
+			ExtFSGuestReset();
 			CDROMRemount(); // for System 7.x
 			TimerReset();
 			EtherReset();
@@ -516,6 +521,12 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 				ClearInterruptFlag(INTFLAG_ADB);
 				if (HasMacStarted())
 					ADBInterrupt();
+			}
+
+			if (InterruptFlags & INTFLAG_VIA) {
+				ClearInterruptFlag(INTFLAG_VIA);
+				if (HasMacStarted())
+					VIAInterrupt();
 			}
 
 			if (InterruptFlags & INTFLAG_NMI) {

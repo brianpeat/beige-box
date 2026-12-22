@@ -1978,6 +1978,7 @@ static void check_window_resize(void)
 static struct {
 	uint32 id;					// Target resolution
 	SDL_Rect bounds;			// Where the window goes
+	SDL_Rect display;			// The display it's on
 	uint32 old_id;				// What to go back to
 	video_depth old_depth;
 	int old_x, old_y;
@@ -2329,6 +2330,7 @@ static bool coherence_enter(void)
 	SDL_Rect usable;
 	if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(sdl_window), &usable) != 0)
 		return false;
+	SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(sdl_window), &coherence.display);
 	const VIDEO_MODE *best = NULL;
 	for (size_t i = 0; i < VideoModes.size(); i++) {
 		const VIDEO_MODE &c = VideoModes[i];
@@ -2353,7 +2355,6 @@ static bool coherence_enter(void)
 	return true;
 }
 
-// Called 60 times a second
 // Show the old Mac's drives on the host's desktop, if that's wanted
 static void coherence_drive_icons(void)
 {
@@ -2386,6 +2387,15 @@ static bool coherence_desktop_hidden(void)
 	return false;
 }
 
+// Is the display still the size and in the place it was when Coherence started?
+static bool coherence_display_changed(void)
+{
+	SDL_Rect now;
+	const int display = SDL_GetWindowDisplayIndex(sdl_window);
+	return display < 0 || SDL_GetDisplayBounds(display, &now) != 0 || !SDL_RectEquals(&now, &coherence.display);
+}
+
+// Called 60 times a second
 static void coherence_tick(void)
 {
 	if (drv == NULL || sdl_window == NULL)
@@ -2428,6 +2438,10 @@ static void coherence_tick(void)
 				// No desktop to be seen? The old Mac may have restarted, or its
 				// desktop pattern was changed. Hide the desktop again.
 				coherence.checked_at = SDL_GetTicks();
+				if (coherence_display_changed()) {
+					coherence_wanted = false;	// Back to a normal window, which fits anywhere
+					break;
+				}
 				if (!coherence_desktop_hidden())
 					VideoRequestMode(0, (video_depth)VIDEO_DEPTH_32BIT, DESKTOP_KEY_COLOR);
 			}
@@ -2474,6 +2488,10 @@ void VideoInterrupt(void)
 	if (emerg_quit)
 		QuitEmulator();
 
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+	if (coherence_state != COHERENCE_OFF)
+		toggle_fullscreen = false;		// Not with the see-through window
+#endif
 	if (toggle_fullscreen)
 		do_toggle_fullscreen();
 
@@ -2959,6 +2977,10 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
 			switch (ks.sym) {
 				case SDLK_F5: {
 					if (is_hotkey_down(ks) && !PrefsFindBool("hardcursor")) {
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+						if (coherence_state != COHERENCE_OFF)
+							return EVENT_DROP_FROM_QUEUE;
+#endif
 						drv->toggle_mouse_grab();
 						return EVENT_DROP_FROM_QUEUE;
 					}

@@ -362,10 +362,20 @@ func isProgressiveJPEG(_ d: Data) -> Bool {
 
 // Returns a JPEG the old browser can show, or nil to send the original
 func convertImage(_ data: Data, mime: String) -> Data? {
-	var cg: CGImage? = nil
+	var cg: CGImage? = nil, shrunk = false
 	if let src = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(src) > 0 {
 		if mime == "image/gif" { return nil }   // Old browsers show GIFs, animated ones too
-		cg = CGImageSourceCreateImageAtIndex(src, 0, nil)
+		// Huge pictures are shrunk while they're read
+		let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+		let w = p?[kCGImagePropertyPixelWidth] as? Int ?? 0, h = p?[kCGImagePropertyPixelHeight] as? Int ?? 0
+		if w > maxImageWidth * 2 || h > maxImageHeight * 2 {
+			shrunk = true
+			let fit = min(1.0, Double(maxImageWidth) / Double(w), Double(maxImageHeight) / Double(h))
+			cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+				kCGImageSourceThumbnailMaxPixelSize: max(1, Int(Double(max(w, h)) * fit))] as CFDictionary)
+		} else {
+			cg = CGImageSourceCreateImageAtIndex(src, 0, nil)
+		}
 	} else if let img = NSImage(data: data) {   // SVG and other formats AppKit knows
 		var rect = NSRect(origin: .zero, size: img.size)
 		if rect.width < 1 || rect.height < 1 { return nil }
@@ -375,7 +385,7 @@ func convertImage(_ data: Data, mime: String) -> Data? {
 	guard let image = cg else { return nil }
 	let w = image.width, h = image.height
 	let isJPEG = mime == "image/jpeg" || mime == "image/jpg" || mime == "image/pjpeg"
-	if isJPEG && w <= maxImageWidth && h <= maxImageHeight && !isProgressiveJPEG(data) {
+	if isJPEG && !shrunk && w <= maxImageWidth && h <= maxImageHeight && !isProgressiveJPEG(data) {
 		return nil
 	}
 	let scale = min(1.0, Double(maxImageWidth) / Double(w), Double(maxImageHeight) / Double(h))
@@ -467,7 +477,11 @@ func handleLocal(_ fd: Int32, _ req: ClientRequest, path: String, viaProxy: Bool
 	if comps?.path == "/go", let u = comps?.queryItems?.first(where: { $0.name == "url" })?.value?
 		.trimmingCharacters(in: .whitespaces), !u.isEmpty {
 		let target = u.contains("://") ? httpURL(u) : "http://" + u
-		sendPage(fd, 302, "<a href=\"\(target)\">\(target)</a>", extra: [("Location", target)])
+		guard !target.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) else {
+			sendPage(fd, 400, errorPage("", "The address is not valid."))
+			return
+		}
+		sendPage(fd, 302, "<a href=\"\(escapeHTML(target))\">\(escapeHTML(target))</a>", extra: [("Location", target)])
 		return
 	}
 	sendPage(fd, 200, viaProxy ? startPage : setupPage + startPage, headOnly: req.method == "HEAD")
@@ -475,7 +489,14 @@ func handleLocal(_ fd: Int32, _ req: ClientRequest, path: String, viaProxy: Bool
 
 // MARK: - Fetching
 
-let httpOnlyHosts = NSMutableSet()   // Hosts with no working HTTPS
+// Hosts with no working HTTPS
+final class HostSet {
+	private var hosts = Set<String>()
+	private let lock = NSLock()
+	func contains(_ h: String) -> Bool { lock.lock(); defer { lock.unlock() }; return hosts.contains(h) }
+	func add(_ h: String) { lock.lock(); hosts.insert(h); lock.unlock() }
+}
+let httpOnlyHosts = HostSet()
 
 let session: URLSession = {
 	let c = URLSessionConfiguration.default
@@ -497,6 +518,42 @@ final class Exchange {
 	var error: Error? = nil
 	var clientGone = false
 	let done = DispatchSemaphore(value: 0)
+
+	// What passes straight through is written here, not on the session's queue, which all
+	// pages share: a browser that stops reading (with a Save dialog open, say) holds up only
+	// its own download. That one waits when too much is queued.
+	let writer = DispatchQueue(label: "beigebox-proxy.writer")
+	private let lock = NSLock()
+	private var queued = 0
+	private var gone = false
+	private var suspended = false
+	private static let most = 1 << 20
+
+	func pass(_ data: Data, _ task: URLSessionTask) {
+		lock.lock()
+		queued += data.count
+		if queued > Exchange.most && !suspended && !gone { suspended = true; task.suspend() }
+		lock.unlock()
+		writer.async { [self] in
+			lock.lock(); let skip = gone; lock.unlock()
+			let failed = !skip && !sendAll(fd, data)
+			lock.lock()
+			queued -= data.count
+			if failed { gone = true }
+			let resume = suspended && (gone || queued <= Exchange.most / 2)
+			if resume { suspended = false }
+			lock.unlock()
+			if failed { task.cancel() }
+			if resume { task.resume() }
+		}
+	}
+
+	func finish() {
+		writer.async { [self] in
+			lock.lock(); if gone { clientGone = true }; lock.unlock()
+			done.signal()
+		}
+	}
 
 	init(fd: Int32, headOnly: Bool, requestedURL: String) {
 		self.fd = fd
@@ -536,9 +593,9 @@ final class Router: NSObject, URLSessionDataDelegate {
 			if length >= 0 && http.value(forHTTPHeaderField: "Content-Encoding") == nil { headers.append(("Content-Length", "\(length)")) }
 			if let cd = http.value(forHTTPHeaderField: "Content-Disposition") { headers.append(("Content-Disposition", cd)) }
 			if let lm = http.value(forHTTPHeaderField: "Last-Modified") { headers.append(("Last-Modified", lm)) }
-			if !sendAll(ex.fd, responseHead(http.statusCode, headers)) { ex.clientGone = true }
+			ex.pass(responseHead(http.statusCode, headers), dataTask)
 		}
-		completionHandler(ex.clientGone || ex.headOnly && !ex.buffering ? .cancel : .allow)
+		completionHandler(ex.headOnly && !ex.buffering ? .cancel : .allow)
 	}
 
 	func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -546,9 +603,8 @@ final class Router: NSObject, URLSessionDataDelegate {
 		if ex.buffering {
 			ex.buffer.append(data)
 			if ex.buffer.count > maxBufferedBytes * 2 { ex.error = URLError(.dataLengthExceedsMaximum); dataTask.cancel() }
-		} else if !sendAll(ex.fd, data) {
-			ex.clientGone = true
-			dataTask.cancel()
+		} else {
+			ex.pass(data, dataTask)
 		}
 	}
 
@@ -556,7 +612,7 @@ final class Router: NSObject, URLSessionDataDelegate {
 		guard let ex = get(task) else { return }
 		lock.lock(); exchanges[task.taskIdentifier] = nil; lock.unlock()
 		if ex.error == nil { ex.error = error }
-		ex.done.signal()
+		ex.finish()
 	}
 }
 
@@ -576,11 +632,16 @@ func fetch(_ url: URL, _ req: ClientRequest, fd: Int32, requestedURL: String) ->
 	return ex
 }
 
+func escapeHTML(_ s: String) -> String {
+	s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+		.replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+}
+
 func errorPage(_ url: String, _ message: String) -> String {
 	"""
 	<html><head><title>Can't open page</title></head><body>
 	<h2>Beige Box couldn't open this page</h2>
-	<p><b>\(url)</b></p><p>\(message)</p>
+	<p><b>\(escapeHTML(url))</b></p><p>\(message)</p>
 	<p><a href="http://beigebox/">Beige Box start page</a></p></body></html>
 	"""
 }
@@ -610,7 +671,10 @@ func handleProxy(_ fd: Int32, _ req: ClientRequest, _ url: URL) {
 		   [.secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
 			.serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .cannotConnectToHost,
 			.clientCertificateRejected, .timedOut, .networkConnectionLost].contains(e.code) {
-			if e.code != .timedOut { httpOnlyHosts.add(host) }
+			// What's being sent (a form with a password, say) only goes the open way if the
+			// secure one doesn't exist at all, and never twice
+			if req.method != "GET" && req.method != "HEAD" && e.code != .cannotConnectToHost { break }
+			if e.code != .timedOut && e.code != .networkConnectionLost { httpOnlyHosts.add(host) }
 			continue
 		}
 		break
@@ -618,13 +682,13 @@ func handleProxy(_ fd: Int32, _ req: ClientRequest, _ url: URL) {
 
 	guard let resp = ex.response else {
 		if !ex.clientGone {
-			sendPage(fd, 502, errorPage(req.target, ex.error?.localizedDescription ?? "No response."))
+			sendPage(fd, 502, errorPage(req.target, escapeHTML(ex.error?.localizedDescription ?? "No response.")))
 		}
 		return
 	}
 	guard ex.buffering, !ex.clientGone else { return }   // Already passed through
 	if let e = ex.error, (e as? URLError)?.code != .cancelled {
-		sendPage(fd, 502, errorPage(req.target, e.localizedDescription))
+		sendPage(fd, 502, errorPage(req.target, escapeHTML(e.localizedDescription)))
 		return
 	}
 

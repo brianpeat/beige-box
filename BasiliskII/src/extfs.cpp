@@ -35,6 +35,8 @@
 
 #include "sysdeps.h"
 
+#include <atomic>
+
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <string.h>
@@ -101,6 +103,7 @@ enum {
 
 static uint32 fs_data = 0;		// Mac address of global data
 static uint32 mounted_vcb = 0;	// Mac address of our VCB while mounted
+static std::atomic<bool> host_changed(false);	// The host changed something in our folder
 
 
 // File system and volume name
@@ -2432,13 +2435,25 @@ int16 ExtFSHFS(uint32 vcb, uint16 selectCode, uint32 paramBlock, uint32 globalsP
 
 void ExtFSHostChanged(void)
 {
+	host_changed = true;
+}
+
+// Called 60 times a second on the emulation thread
+void ExtFSTick(void)
+{
 	uint32 vcb = mounted_vcb;
-	if (vcb == 0)
+	if (vcb == 0 || !host_changed.exchange(false))
 		return;
 	uint32 now = TimeToMacTime(time(NULL));
 	if (now <= ReadMacInt32(vcb + vcbLsMod))
 		now = ReadMacInt32(vcb + vcbLsMod) + 1;
 	WriteMacInt32(vcb + vcbLsMod, now);
+}
+
+// The old Mac restarted: its memory, and our volume in it, is gone
+void ExtFSGuestReset(void)
+{
+	mounted_vcb = 0;
 }
 
 bool ExtFSIsVolume(uint32 vcb)

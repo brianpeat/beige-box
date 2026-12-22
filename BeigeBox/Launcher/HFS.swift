@@ -238,6 +238,12 @@ func macBinaryDecode(_ mb: Data, to url: URL) throws {
     if finfo.prefix(8) != Data(repeating: 0, count: 8) {
         _ = finfo.withUnsafeBytes { setxattr(url.path, "com.apple.FinderInfo", $0.baseAddress, 32, 0, 0) }
     }
+    // The disk may come from anywhere, so macOS checks what's on it like a download
+    var out = url
+    var values = URLResourceValues()
+    values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+                                   kLSQuarantineAgentNameKey as String: "Beige Box"]
+    try? out.setResourceValues(values)
     var attrs: [FileAttributeKey: Any] = [:]
     if let c = hostDate(be32(mb, 91)) { attrs[.creationDate] = c }
     if let m = hostDate(be32(mb, 95)) { attrs[.modificationDate] = m }
@@ -329,12 +335,18 @@ final class HFSVolume {
         try? FileManager.default.removeItem(atPath: home)
     }
 
-    // Path on the volume: "Volume:Folder:Name"
-    func hpath(_ comps: [Data], trailingColon: Bool = false) -> Data {
-        var d = macRoman(name) + Data([0x3a])
+    // Path on the volume: "Volume:Folder:Name". hfsutils takes * ? [ ] { } and \ in the
+    // paths of existing items as patterns: without a backslash before them, deleting
+    // "Read *" would delete everything that starts with "Read ". Only what it copies or
+    // renames to is taken as it is (literal).
+    func hpath(_ comps: [Data], trailingColon: Bool = false, literal: Bool = false) -> Data {
+        func quoted(_ c: Data) -> Data {
+            literal ? c : Data(c.flatMap { "*?[]{}\\".utf8.contains($0) ? [0x5c, $0] : [$0] })
+        }
+        var d = quoted(macRoman(name)) + Data([0x3a])
         for (i, c) in comps.enumerated() {
             if i > 0 { d.append(0x3a) }
-            d.append(c)
+            d.append(quoted(c))
         }
         if trailingColon && !comps.isEmpty { d.append(0x3a) }
         return d
@@ -418,12 +430,16 @@ final class HFSVolume {
                                                                    options: [.skipsHiddenFiles])
             for k in kids { try copyIn(k, to: dir + [macRoman(name)]) }
         } else {
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+            if size > freeBytes {
+                throw HFSError(message: "There isn\u{2019}t enough room on the disk for \(url.lastPathComponent).")
+            }
             let mb = try macBinaryEncode(fileAt: url, macName: name)
             let tmp = (home as NSString).appendingPathComponent("in-\(UUID().uuidString).bin")
             try mb.write(to: URL(fileURLWithPath: tmp))
             defer { try? FileManager.default.removeItem(atPath: tmp) }
             lock.lock()
-            let r = runTool("hcopy", [Data("-m".utf8), Data(tmp.utf8), hpath(dir, trailingColon: true)], home: home)
+            let r = runTool("hcopy", [Data("-m".utf8), Data(tmp.utf8), hpath(dir, trailingColon: true, literal: true)], home: home)
             lock.unlock()
             try check(r)
         }
@@ -458,7 +474,7 @@ final class HFSVolume {
     func rename(_ entry: HFSEntry, in dir: [Data], to newName: String) throws {
         try writable()
         lock.lock(); defer { lock.unlock() }
-        try check(runTool("hrename", [hpath(dir + [entry.rawName]), hpath(dir + [macRoman(hfsName(fromHost: newName))])],
+        try check(runTool("hrename", [hpath(dir + [entry.rawName]), hpath(dir + [macRoman(hfsName(fromHost: newName))], literal: true)],
                           home: home))
     }
 

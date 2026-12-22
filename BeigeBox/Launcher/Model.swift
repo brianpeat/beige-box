@@ -11,7 +11,9 @@ struct PrefsFile {
     var lines: [(key: String, value: String)] = []   // key "" = comment or blank line (value holds it)
 
     init(path: String) {
-        self.init(text: (try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
+        // Latin-1 can read anything: an odd file mustn't look empty, or saving would empty it
+        self.init(text: (try? String(contentsOfFile: path, encoding: .utf8))
+            ?? (try? String(contentsOfFile: path, encoding: .isoLatin1)) ?? "")
     }
 
     init(text: String) {
@@ -43,6 +45,10 @@ struct PrefsFile {
     }
 
     func write(to path: String) throws {
+        // Each setting is one line
+        if let bad = lines.first(where: { $0.value.contains(where: { $0.isNewline }) }) {
+            throw HFSError(message: "\u{201C}\(bad.value)\u{201D} has a line break in its name. Rename it first.")
+        }
         let text = lines.map { $0.key.isEmpty ? $0.value : ($0.value.isEmpty ? $0.key : "\($0.key) \($0.value)") }
             .joined(separator: "\n") + "\n"
         try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
@@ -91,6 +97,7 @@ enum Paths {
     }
 
     static let machines = (support as NSString).appendingPathComponent("Machines")
+    static let disks = (support as NSString).appendingPathComponent("Disks")       // Hard disks the setup assistant makes
     static let oldPrefs = (support as NSString).appendingPathComponent("prefs")
     static let launcherSettings = (support as NSString).appendingPathComponent("Launcher.json")
 
@@ -217,6 +224,7 @@ struct Machine {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
+        p.environment = ["LC_ALL": "en_US.UTF-8"]        // Or it garbles names like Café
         guard (try? p.run()) != nil else { return [:] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
@@ -227,7 +235,7 @@ struct Machine {
                   let sp = s.firstIndex(of: " "), let pid = pid_t(s[..<sp]),
                   let r = s.range(of: "--config ") else { continue }
             var path = String(s[r.upperBound...])
-            if let more = path.range(of: " --") { path = String(path[..<more.lowerBound]) }
+            if let more = path.range(of: "/prefs --") { path = String(path[..<more.lowerBound]) + "/prefs" }
             out[path] = pid
         }
         return out

@@ -45,6 +45,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Launcher with several machines | Works |
 | Disk browser (HFS images on the host) | Works; read-only copy while a running Mac uses the disk |
 | Apps that use the Serial Driver instead of the chip | Bridged too (not widely tested) |
+| Real serial devices through a USB serial adapter | Tested with a simulated adapter only |
 | OMS, MIDI Manager, FreeMIDI | Not tested yet |
 | Mac OS 8.x | Not tested yet |
 
@@ -58,6 +59,14 @@ instantly. The chip connects to a CoreMIDI bridge
 (`BasiliskII/src/MacOSX/midi_coremidi.cpp`) that turns the raw byte stream into
 MIDI packets: running status, real-time messages and SysEx are handled.
 
+Music programs also need a steady clock. Deluxe Music uses timer 1 of the Mac's VIA
+chip, which Basilisk II doesn't have, so its playback stopped at the first note. Beige
+Box emulates that timer (`BasiliskII/src/via.cpp`).
+
+A port can use a USB serial adapter instead (`BasiliskII/src/Unix/serial_link.cpp`).
+Both the chip and the Serial Driver work with it, at the speed and format the Mac
+program sets, including MIDI's 31,250 baud.
+
 ### Known limits
 
 - **Older programs and more than 16 MB.** Many 1980s Mac programs (Deluxe Music
@@ -70,7 +79,10 @@ MIDI packets: running status, real-time messages and SysEx are handled.
   programs below 16 MB**.
 - **MIDI interface clock.** Programs that ask for the interface clock speed can be
   left at 1 MHz; Beige Box always runs at MIDI speed.
-- **The printer port is MIDI only.** Printing is not supported yet.
+- **Printing** is not supported yet.
+- **USB serial adapters.** LocalTalk needs speeds and a signal that these adapters can't
+  make, so AppleTalk over the ports doesn't work. The chip doesn't report the handshake
+  lines to programs that read them directly; the Serial Driver does.
 - No JIT on Apple Silicon, so the emulated CPU runs in the interpreter. It is still
   fast enough for MIDI work.
 
@@ -106,6 +118,16 @@ built with `swiftc`) inside it. The app links against the Homebrew libraries,
 so it runs on Macs that have them installed. The disk browser needs hfsutils
 (`brew install hfsutils`); `make_app.sh` copies its tools into the app.
 
+To make an app that runs on any Mac with macOS 11 or later, Apple Silicon or Intel, with the libraries
+inside it:
+
+```
+sh BeigeBox/release_libs.sh <folder with the source archives> <libraries folder>
+sh BeigeBox/release_app.sh <libraries folder> <output folder>
+```
+
+The first script lists the archives it needs and checks them.
+
 ## Using it
 
 Open `Beige Box.app`. It opens the **launcher**: a window with an icon for each
@@ -116,8 +138,11 @@ ports and so on. From the launcher you can:
   press Return). Several can run at once, each in its own window. While it's running,
   the button brings its window to the front.
 - Change its settings, including its name, with the **gear** on its card.
-- **New Machine** (the tile with the plus, or File > New Machine). It starts with
-  the ROM of your other machines filled in.
+- **New Machine** (the tile with the plus, or File > New Machine). An assistant asks for
+  a ROM, a startup disk (one with a system on it, or an installer CD image and the size of a
+  new hard disk) and a name, then starts the Mac. It opens by itself the first time you use
+  Beige Box. **Set Up by Hand…** goes to the settings instead. New hard disks go in
+  `~/Library/Application Support/Beige Box/Disks`.
 - **Browse Disks**: open the selected machine's disks, any other disk image, or
   make a new blank disk image, in the disk browser (below).
 - Right-click a machine to duplicate it, delete it (its settings go to the
@@ -282,6 +307,21 @@ which is almost always right away. Sizes: 512×384, 640×480, 800×600, 832×624
 1024×768, 1152×870, 1280×960, 1280×1024, 1440×900, 1600×1200, 1680×1050,
 1920×1080 and 1920×1200, up to your display's size.
 
+### USB serial adapters
+
+A Mac port can be a real serial port: in the machine's settings, under **Communication**,
+choose the adapter for the modem or printer port. **Any USB serial adapter** takes the
+first one that is free, so you can choose it before you plug one in. Beige Box uses the
+adapter only while a Mac program uses the port, and finds it again if you unplug it and
+plug it back in.
+
+- FTDI adapters are the safest choice; your Mac has the driver. Plug it straight into the
+  Mac, since some lose data through a dock or hub.
+- MIDI programs use 31,250 baud. That suits a synthesizer with a serial port at that
+  speed. On an Alesis QS set the rear switch to **PC** and Global page 15 to
+  **PC 31.25K**; the cable has to carry RTS and CTS as well as the data lines.
+- Old programs that ask for the interface clock can be left at 1 MHz.
+
 ### Coherence (experimental)
 
 **View > Coherence** hides the old Mac's desktop and lets its windows, menus and
@@ -353,6 +393,8 @@ Basilisk II settings by hand.
 | `seriala midi` | Modem port is a MIDI port named "Midi Mac Modem Port" |
 | `serialb midi` | Printer port is a MIDI port named "Midi Mac Printer Port" |
 | `seriala midi:My Name` | Same, with a port name of your choice |
+| `seriala usbserial` | Modem port is any USB serial adapter that's plugged in |
+| `seriala /dev/cu.usbserial-XXXX` | Modem port is this serial device |
 | `sccemul false` | Turn off serial chip emulation (driver-only bridging) |
 | `alertvolume 25` | Volume of the alert sound in percent, if the old Mac has it at its maximum (100 = leave it alone) |
 | `soundoutput X-USB` | Name of the sound output to play through (`system` = the same as your Mac, whatever Beige Box's preferences say) |
@@ -369,6 +411,13 @@ The MIDI bridge has its own test program:
 clang++ -std=c++17 -IBasiliskII/src/MacOSX tests/midi_bridge_test.cpp \
   BasiliskII/src/MacOSX/midi_coremidi.cpp -framework CoreMIDI \
   -framework CoreFoundation -o /tmp/midi_bridge_test && /tmp/midi_bridge_test
+```
+
+The serial ports and the VIA timer have one too. It runs the chip and the driver from
+the built emulator against a pseudo-terminal that stands in for a USB adapter:
+
+```
+sh tests/serial_port_test.sh
 ```
 
 ## License

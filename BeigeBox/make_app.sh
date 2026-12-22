@@ -2,26 +2,46 @@
 # Build "Beige Box.app" from the Unix Basilisk II build.
 # Usage: BeigeBox/make_app.sh [output-dir]   (run from the repo root, after building
 # BasiliskII in BasiliskII/src/Unix)
+# Made for this Mac's processor; ARCHS="arm64 x86_64" makes the launcher and tools for both.
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/build}"
-BIN="$ROOT/BasiliskII/src/Unix/BasiliskII"
+BIN="${BIN:-$ROOT/BasiliskII/src/Unix/BasiliskII}"
 APP="$OUT/Beige Box.app"
 [ -x "$BIN" ] || { echo "Build BasiliskII in BasiliskII/src/Unix first" >&2; exit 1; }
+ARCHS="${ARCHS:-$(uname -m)}"
+MIN=11.0		# The oldest macOS, as in Info.plist
+CFLAGS_ARCH="-mmacosx-version-min=$MIN"
+for a in $ARCHS; do CFLAGS_ARCH="$CFLAGS_ARCH -arch $a"; done
+# swift_build <output> <sources...>: for each processor, then joined
+swift_build() {
+  out="$1"; shift
+  jobs=
+  for a in $ARCHS; do swiftc -O -target "$a-apple-macos$MIN" -o "$out.$a" "$@" & jobs="$jobs $!"; done
+  for j in $jobs; do wait "$j"; done
+  lipo -create "$out".* -output "$out"
+  for a in $ARCHS; do rm "$out.$a"; done
+}
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BasiliskII"
-cp "$ROOT/BeigeBox/beigebox" "$APP/Contents/MacOS/beigebox"
+clang -Os -Wall $CFLAGS_ARCH -o "$APP/Contents/MacOS/beigebox" "$ROOT/BeigeBox/Starter/main.c"
 cp "$ROOT/BeigeBox/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/BeigeBox/prefs.template" "$APP/Contents/Resources/prefs.template"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$APP/Contents/Resources/BasiliskII.icns"
+# LIBS=<folder from release_libs.sh>: carry the libraries, so the app doesn't need Homebrew's
+if [ -n "$LIBS" ]; then
+  mkdir -p "$APP/Contents/Frameworks"
+  cp "$LIBS/lib/libSDL3.dylib" "$LIBS/lib/libSDL2-2.0.0.dylib" "$APP/Contents/Frameworks/"
+  cp -R "$LIBS/licenses" "$APP/Contents/Resources/Licenses"
+  cp "$ROOT/BasiliskII/COPYING" "$APP/Contents/Resources/Licenses/Beige Box and Basilisk II (GPL 2).txt"
+fi
 # Launcher (machines, settings, disk browser)
 SET="$APP/Contents/Resources/Beige Box Launcher.app"
 mkdir -p "$SET/Contents/MacOS" "$SET/Contents/Resources/hfsutils"
-swiftc -O -o "$SET/Contents/MacOS/Beige Box Launcher" "$ROOT"/BeigeBox/Launcher/*.swift
-clang++ -std=c++17 -O2 -o "$SET/Contents/Resources/beigebox-image" "$ROOT/BeigeBox/ImageTool/main.cpp"
-codesign --force -s - "$SET/Contents/Resources/beigebox-image"
-swiftc -O -o "$APP/Contents/MacOS/beigebox-proxy" "$ROOT/BeigeBox/Proxy/main.swift"
+swift_build "$SET/Contents/MacOS/Beige Box Launcher" "$ROOT"/BeigeBox/Launcher/*.swift
+clang++ -std=c++17 -O2 $CFLAGS_ARCH -o "$SET/Contents/Resources/beigebox-image" "$ROOT/BeigeBox/ImageTool/main.cpp"
+swift_build "$APP/Contents/MacOS/beigebox-proxy" "$ROOT/BeigeBox/Proxy/main.swift"
 cp "$ROOT/BeigeBox/Launcher/Info.plist" "$SET/Contents/Info.plist"
 cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$SET/Contents/Resources/BasiliskII.icns"
 # hfsutils (GPL, Robert Leslie) lets the disk browser read and write HFS images
@@ -35,7 +55,20 @@ if [ -x "$HFSU/bin/hmount" ]; then
 else
   echo "warning: hfsutils not found (brew install hfsutils); the disk browser won't work" >&2
 fi
-find "$SET/Contents/Resources/hfsutils" -type f -perm -u+x -exec codesign --force -s - {} \;
-codesign --force -s - "$SET"
-codesign --force -s - "$APP"
+# Sign from the inside out. IDENTITY="Developer ID Application: ..." makes a copy that
+# Apple can notarize; without it the signature is only good for running it here.
+# Both use the hardened runtime. Without it, macOS asks to use the microphone (and the
+# app waits) when sound plays through a device that also has inputs.
+sign() {
+  if [ -n "$IDENTITY" ]; then codesign --force --options runtime --timestamp -s "$IDENTITY" "$@"
+  else codesign --force --options runtime --entitlements "$ROOT/BeigeBox/local.entitlements" -s - "$@"; fi
+}
+find "$SET/Contents/Resources/hfsutils" -type f -perm -u+x | while read -r f; do sign "$f"; done
+sign "$SET/Contents/Resources/beigebox-image"
+sign "$APP/Contents/MacOS/BasiliskII"
+if [ -n "$LIBS" ]; then for f in "$APP"/Contents/Frameworks/*.dylib; do sign "$f"; done; fi
+sign "$APP/Contents/MacOS/beigebox-proxy"
+sign "$SET"
+sign "$APP"
+codesign --verify --deep --strict "$APP"
 echo "Built $APP"

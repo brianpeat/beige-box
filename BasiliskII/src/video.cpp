@@ -37,6 +37,7 @@
 #include "prefs.h"
 #include "scroll_wheel.h"
 #include "low_launch.h"
+#include "extfs.h"
 #include "guest_drives.h"
 #include "slot_rom.h"
 #include "video.h"
@@ -1088,6 +1089,7 @@ void VideoResizeTick(void)
 	ScrollTick();
 	LowLaunchTick();
 	GuestDriveOpenTick();
+	ExtFSTick();
 	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending() && !ScrollPending() && !GuestDriveOpenPending()) || SlotROMResizeFilter == 0)
 		return;
 	if (resize_installed && ++resize_quiet_ticks < 120)

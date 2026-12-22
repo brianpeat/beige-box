@@ -27,7 +27,9 @@ extern void ExtFSExit(void);
 extern void InstallExtFS(void);
 
 // The host folder changed: mark the volume modified so the Finder rescans it
-extern void ExtFSHostChanged(void);
+extern void ExtFSHostChanged(void);		// From any thread
+extern void ExtFSTick(void);
+extern void ExtFSGuestReset(void);
 extern const char *ExtFSRootPath(void);
 extern bool ExtFSIsVolume(uint32 vcb);			// Is this volume (VCB) the shared folder?
 

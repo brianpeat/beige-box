@@ -79,6 +79,7 @@ static void set_audio_status_format(void)
 
 #if SDL_VERSION_ATLEAST(2,0,0)
 static SDL_AudioDeviceID audio_device = 0;
+static SDL_AudioFormat audio_format;				// Format it was opened with
 
 // Name of the sound output to use, empty for the host's own choice
 static std::string sound_output(void)
@@ -133,6 +134,7 @@ static bool open_sdl_audio(void)
 		audio_device = SDL_OpenAudioDevice(NULL, 0, &audio_spec, &obtained, 0);
 	if (audio_device)
 		audio_spec = obtained;
+	audio_format = audio_spec.format;
 	if (audio_device == 0) {
 #else
 	if (SDL_OpenAudio(&audio_spec, NULL) < 0) {
@@ -302,7 +304,12 @@ static void stream_func(void *arg, uint8 *stream, int stream_len)
 					audio_mix_buf[i] = audio_mix_buf[i + 1] = src[i >> 1];
 			else memcpy(audio_mix_buf, src, work_size);
 			memset((uint8 *)stream, silence_byte, stream_len);
+#if SDL_VERSION_ATLEAST(2,0,0)
+			// SDL_MixAudio() only works with SDL_OpenAudio(); with a device of our own it's silent
+			SDL_MixAudioFormat(stream, audio_mix_buf, audio_format, work_size, get_audio_volume());
+#else
 			SDL_MixAudio(stream, audio_mix_buf, work_size, get_audio_volume());
+#endif
 
 			D(bug("stream: data written\n"));
 

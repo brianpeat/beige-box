@@ -216,6 +216,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     var timer: Timer?
     var settingsWindows: [SettingsController] = []
     var browsers: [DiskBrowser] = []
+    var setup: SetupController?
     let columns = 4
     lazy var preferences = PreferencesController()
 
@@ -324,7 +325,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
             autoPopup.selectItem(at: 0)
         }
         hint.stringValue = machines.isEmpty
-            ? "To get started, click New Machine. You'll need a Mac ROM file (a Quadra 650 ROM is recommended) and a disk image with System 7 installed."
+            ? "To get started, click New Machine. You\u{2019}ll need a Mac ROM file and a disk or CD image with System 7.5 to Mac OS 8.1."
             : (settings.autoStart != nil
                 ? "Hold Option while opening Beige Box to see this window instead of starting \(settings.autoStart!)."
                 : "Click a Mac\u{2019}s play button to start it, or its gear for settings. Each Mac is its own set of settings and disks.")
@@ -399,6 +400,26 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     }
 
     @objc func newMachine() {
+        if let s = setup { s.window.makeKeyAndOrderFront(nil); return }
+        let s = SetupController()
+        setup = s
+        s.onDone = { [weak self] made, start in
+            guard let self = self else { return }
+            self.setup = nil
+            guard let m = made else { return }
+            self.selectedName = m.name
+            self.reload()
+            if start { self.startSelected() }
+        }
+        s.onByHand = { [weak self] in
+            self?.setup = nil
+            self?.newMachineByHand()
+        }
+        s.window.center()
+        s.window.makeKeyAndOrderFront(nil)
+    }
+
+    func newMachineByHand() {
         do {
             let m = try Machine.create(named: "New Mac", like: selectedMachine)
             openSettings(m, isNew: true)
@@ -599,7 +620,12 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         if let m = selectedMachine, addCheck.state == .on {
             var prefs = m.prefs
             prefs.set([("disk", prefs.values("disk") + [url.path])])
-            try? prefs.write(to: m.prefsPath)
+            do { try prefs.write(to: m.prefsPath) } catch { alert("Could not add the disk", error.localizedDescription) }
+            // Its settings may be open, and would leave the disk out when saved
+            if let c = settingsWindows.first(where: { $0.machine?.name == m.name }) {
+                c.disks.append(Disk(path: url.path, readOnly: false))
+                c.diskTable.reloadData()
+            }
             reload()
         }
         browse(url.path)
@@ -766,6 +792,7 @@ if args.count >= 2, !args[1].hasPrefix("-") {
         if launcher.browsers.isEmpty { exit(1) }
     } else {
         launcher.window.makeKeyAndOrderFront(nil)
+        if launcher.machines.isEmpty { launcher.newMachine() }       // The first time: set one up
     }
 }
 app.activate(ignoringOtherApps: true)
