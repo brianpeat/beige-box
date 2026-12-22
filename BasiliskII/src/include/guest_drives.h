@@ -1,0 +1,52 @@
+/*
+ *  guest_drives.h - The drives on the old Mac's desktop, as seen from the host
+ */
+
+#ifndef GUEST_DRIVES_H
+#define GUEST_DRIVES_H
+
+#include <string>
+#include <vector>
+
+struct guest_drive {
+	std::string name;	// Volume name (MacRoman)
+	std::string path;	// Disk image, or the shared folder
+	bool shared;		// It's the shared folder
+
+	bool operator==(const guest_drive &d) const
+	{
+		return name == d.name && path == d.path && shared == d.shared;
+	}
+};
+
+struct guest_rect {
+	int x, y, w, h;
+};
+
+// The old Mac's screen, in 32-bit color
+struct guest_screen {
+	const uint8 *pixels;
+	int pitch, w, h;
+	uint32 desktop;		// Pixel value of the bare desktop
+	guest_rect cursor;	// Where the old Mac's cursor is in the way
+};
+
+// Look for drives and their icons on the screen, or forget about them. Call this
+// 60 times a second; it only does something when it's time to.
+extern void GuestDrivesUpdate(const guest_screen &screen);
+extern void GuestDrivesClear(void);
+
+// The mounted drives that have a disk image or folder behind them. The counter
+// goes up when the list changes.
+extern const std::vector<guest_drive> &GuestDrives(void);
+extern int GuestDrivesChanges(void);
+
+// The parts of the screen taken up by the icons and names of drives. The counter
+// goes up when these areas change or need to be redrawn.
+extern const std::vector<guest_rect> &GuestDriveIcons(void);
+extern int GuestDriveIconsChanges(void);
+
+// For each pixel of a rectangle: is it desktop (not under a window or an open menu)?
+extern void GuestDesktopVisible(const guest_rect &r, std::vector<uint8> &visible);
+
+#endif

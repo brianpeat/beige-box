@@ -21,6 +21,8 @@
 #ifndef DISK_H
 #define DISK_H
 
+#include <string>
+
 const int DiskRefNum = -63;				// RefNum of driver
 const uint16 DiskDriverFlags = 0x6f04;	// Driver flags
 
@@ -34,6 +36,9 @@ extern void DiskExit(void);
 extern void DiskInterrupt(void);
 
 extern bool DiskMountVolume(void *fh);
+
+// The disk image in a drive ("" if there is none)
+extern std::string DiskImagePath(int drive_number);
 
 // Insert a disk image while running (mounted within a second); any thread
 extern void DiskInsertImage(const char *path, bool read_only);

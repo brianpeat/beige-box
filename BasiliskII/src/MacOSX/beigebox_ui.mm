@@ -31,6 +31,7 @@
 #include "disk.h"
 #include "extfs.h"
 #include "beigebox_ui.h"
+#include "drive_icons.h"
 
 static NSString *prefs_file = nil;
 static NSWindow *emulator_window = nil;
@@ -161,6 +162,12 @@ static void copy_to_shared(NSString *path)
 }
 
 
+void BeigeBoxCopyToShared(const char *path)
+{
+	copy_to_shared([NSString stringWithUTF8String:path]);
+}
+
+
 /*
  *  Mounting disk images
  */
@@ -262,6 +269,7 @@ void BeigeBoxHandleDrop(const char *cpath)
 - (void)mountImage:(id)sender;
 - (void)openShared:(id)sender;
 - (void)toggleCoherence:(id)sender;
+- (void)toggleDriveIcons:(id)sender;
 @end
 
 @implementation BeigeBoxActions
@@ -331,8 +339,15 @@ void BeigeBoxHandleDrop(const char *cpath)
 	VideoToggleCoherence();
 }
 
+- (void)toggleDriveIcons:(id)sender
+{
+	DriveIconsSetEnabled(!DriveIconsEnabled());
+}
+
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+	if (item.action == @selector(toggleDriveIcons:))
+		item.state = DriveIconsEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
 	if (item.action == @selector(toggleCoherence:))
 		item.state = VideoCoherenceWanted() ? NSControlStateValueOn : NSControlStateValueOff;
 	return YES;
@@ -340,6 +355,38 @@ void BeigeBoxHandleDrop(const char *cpath)
 @end
 
 static BeigeBoxActions *actions = nil;
+
+// The disk browser is part of the launcher; this opens a copy that shows just this disk
+void BeigeBoxBrowseDisk(const char *path)
+{
+	static NSMutableDictionary *browsers = nil;		// Path -> NSRunningApplication
+	NSString *image = [NSString stringWithUTF8String:path];
+	NSRunningApplication *app = browsers[image];
+	if (app && !app.terminated) {
+		[app activateWithOptions:NSApplicationActivateAllWindows];
+		return;
+	}
+	NSString *helper = bundle_resource(@"Beige Box Launcher.app");
+	if (helper == nil || ![[NSFileManager defaultManager] fileExistsAtPath:helper]) {
+		NSBeep();
+		return;
+	}
+	NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+	config.arguments = @[@"--browse", image];
+	config.activates = YES;
+	config.createsNewApplicationInstance = YES;
+	[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:helper]
+										  configuration:config
+									  completionHandler:^(NSRunningApplication *started, NSError *error) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (browsers == nil)
+				browsers = [[NSMutableDictionary alloc] init];
+			if (started)
+				browsers[image] = started;
+		});
+	}];
+}
+
 static NSMenuItem *settings_item = nil;
 
 
@@ -434,6 +481,7 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 
 			NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
 			add_item(view, @"Coherence", @selector(toggleCoherence:), @"");
+			add_item(view, @"Drive Icons on the Desktop in Coherence", @selector(toggleDriveIcons:), @"");
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];
@@ -571,6 +619,14 @@ void BeigeBoxSetCoherenceWindow(bool on)
 void BeigeBoxSetClickThrough(bool on)
 {
 	emulator_window.ignoresMouseEvents = on;
+}
+
+void BeigeBoxUpdateDriveIcons(bool show)
+{
+	if (show)
+		DriveIconsUpdate(emulator_window);
+	else
+		DriveIconsRemove();
 }
 
 void BeigeBoxBeep(void)

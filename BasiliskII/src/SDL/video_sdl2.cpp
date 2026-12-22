@@ -45,6 +45,8 @@
 #if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
 #include <SDL_syswm.h>
 #include "beigebox_ui.h"
+#include "drive_icons.h"
+#include "guest_drives.h"
 #endif
 #if SDL_VERSION_ATLEAST(2, 0, 0) && !SDL_VERSION_ATLEAST(3, 0, 0)
 
@@ -99,6 +101,8 @@ enum {
 };
 static volatile int coherence_state = COHERENCE_OFF;
 static volatile bool coherence_wanted = false;
+static const uint32 COHERENCE_KEY_PIXEL =		// The desktop's color, as x, red, green, blue in memory
+	COHERENCE_KEY_RED << 8 | COHERENCE_KEY_GREEN << 16 | (uint32)COHERENCE_KEY_BLUE << 24;
 static vector<uint8> coherence_mask;			// For each pixel: is there something of the old Mac's (not its cursor)?
 static const int COHERENCE_FIRST_ID = 0x8e;		// Resolutions that fill each display
 static const int COHERENCE_MAX_DISPLAYS = 6;
@@ -1975,6 +1979,7 @@ static struct {
 	Uint32 since;				// When the current state started
 	bool through;				// Clicks go through the window
 	Uint32 pressed_at;			// When a mouse button was last down
+	int icon_changes;			// GuestDriveIconsChanges() the window was last drawn for
 	Uint32 checked_at;			// When we last checked that the desktop is hidden
 } coherence;
 
@@ -2089,7 +2094,6 @@ static void coherence_cut_menu_bar(uint32 *d, int y, const SDL_Rect &cursor)
 // A pixel is x, red, green, blue in memory; the texture takes x as its alpha.
 static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_pitch, const SDL_Rect &r)
 {
-	const uint32 key = COHERENCE_KEY_RED << 8 | COHERENCE_KEY_GREEN << 16 | (uint32)COHERENCE_KEY_BLUE << 24;
 	const int w = drv->mode.x, h = drv->mode.y;
 	if (coherence_mask.size() != (size_t)w * h)
 		coherence_mask.assign((size_t)w * h, 1);
@@ -2097,14 +2101,30 @@ static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_
 	// Leave the mask as it was under the old Mac's cursor, so we still know what's there
 	const SDL_Rect cursor = coherence_cursor();
 
+	// The old Mac's own drive icons are left out while the host shows them
+	const vector<guest_rect> &icons = GuestDriveIcons();
+	vector<vector<uint8> > desktop(icons.size());
+	for (size_t i = 0; i < icons.size(); i++)
+		if (icons[i].y < r.y + r.h && icons[i].y + icons[i].h > r.y)
+			GuestDesktopVisible(icons[i], desktop[i]);
+
 	for (int y = r.y; y < r.y + r.h; y++) {
 		const uint32 *s = (const uint32 *)src;
 		uint32 *d = (uint32 *)dst;
 		uint8 *mask = &coherence_mask[(size_t)y * w + r.x];
 		for (int x = 0; x < r.w; x++)
-			d[x] = (s[x] & 0xffffff00) == key ? 0 : s[x] | 0xff;
+			d[x] = (s[x] & 0xffffff00) == COHERENCE_KEY_PIXEL ? 0 : s[x] | 0xff;
 		if (y < menu_bar_height && r.x == 0 && r.w == w)
 			coherence_cut_menu_bar(d, y, cursor);
+		for (size_t i = 0; i < icons.size(); i++) {
+			const guest_rect &icon = icons[i];
+			if (y < icon.y || y >= icon.y + icon.h)
+				continue;
+			const uint8 *visible = &desktop[i][(y - icon.y) * icon.w];
+			for (int x = std::max(icon.x, (int)r.x); x < std::min(icon.x + icon.w, r.x + r.w); x++)
+				if (visible[x - icon.x])
+					d[x - r.x] = 0;
+		}
 		const bool cursor_row = y >= cursor.y && y < cursor.y + cursor.h;
 		for (int x = 0; x < r.w; x++)
 			if (!cursor_row || r.x + x < cursor.x || r.x + x >= cursor.x + cursor.w)
@@ -2156,6 +2176,8 @@ static void coherence_end_window(void)
 {
 	coherence_set_state(COHERENCE_OFF);
 	coherence_wanted = false;
+	GuestDrivesClear();
+	BeigeBoxUpdateDriveIcons(false);
 	BeigeBoxSetClickThrough(false);
 	SDL_ShowCursor(SDL_DISABLE);
 	SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "0");
@@ -2200,6 +2222,38 @@ static bool coherence_enter(void)
 }
 
 // Called 60 times a second
+// Show the old Mac's drives on the host's desktop, if that's wanted
+static void coherence_drive_icons(void)
+{
+	const bool on = DriveIconsEnabled();
+	if (on && host_surface == guest_surface) {
+		const SDL_Rect c = coherence_cursor();
+		const guest_screen screen = {(const uint8 *)host_surface->pixels, host_surface->pitch,
+			(int)drv->mode.x, (int)drv->mode.y, COHERENCE_KEY_PIXEL, {c.x, c.y, c.w, c.h}};
+		GuestDrivesUpdate(screen);
+	} else
+		GuestDrivesClear();
+	BeigeBoxUpdateDriveIcons(on);
+	if (coherence.icon_changes != GuestDriveIconsChanges()) {
+		coherence.icon_changes = GuestDriveIconsChanges();
+		coherence_refresh();
+	}
+}
+
+// Is there any of the see-through color on the old Mac's screen?
+static bool coherence_desktop_hidden(void)
+{
+	if (host_surface == NULL || host_surface != guest_surface)
+		return true;	// Can't tell
+	for (int y = 0; y < (int)drv->mode.y; y++) {
+		const uint32 *row = (const uint32 *)((const uint8 *)host_surface->pixels + y * host_surface->pitch);
+		for (int x = 0; x < (int)drv->mode.x; x++)
+			if ((row[x] & 0xffffff00) == COHERENCE_KEY_PIXEL)
+				return true;
+	}
+	return false;
+}
+
 static void coherence_tick(void)
 {
 	if (drv == NULL || sdl_window == NULL)
@@ -2237,11 +2291,12 @@ static void coherence_tick(void)
 				break;
 			}
 			BeigeBoxKeepSeeThrough();
+			coherence_drive_icons();
 			if (SDL_GetTicks() - coherence.checked_at > 2000) {
 				// No desktop to be seen? The old Mac may have restarted, or its
 				// desktop pattern was changed. Hide the desktop again.
 				coherence.checked_at = SDL_GetTicks();
-				if (!coherence_mask.empty() && memchr(&coherence_mask[0], 0, coherence_mask.size()) == NULL)
+				if (!coherence_desktop_hidden())
 					VideoRequestMode(0, (video_depth)VIDEO_DEPTH_32BIT, DESKTOP_KEY_COLOR);
 			}
 			int x, y, wx, wy;

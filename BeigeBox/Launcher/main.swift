@@ -4,6 +4,7 @@
 // Usage: "Beige Box Launcher"                    show the launcher
 //        "Beige Box Launcher" --auto             start the auto-start machine if
 //                                               there is one (hold Option to skip)
+//        "Beige Box Launcher" --browse <image>   just the disk browser, for one disk
 //        "Beige Box Launcher" <prefs> [--running] [--start <app>]
 //                                               edit one prefs file, then quit
 
@@ -682,7 +683,14 @@ if args.count >= 2, !args[1].hasPrefix("-") {
     delegate.launcher = launcher
     buildMenus(launcher: launcher)
     if UserDefaults.standard.string(forKey: "NSWindow Frame Beige Box Launcher") == nil { launcher.window.center() }
-    launcher.window.makeKeyAndOrderFront(nil)
+    if args.count >= 3, args[1] == "--browse" {
+        // Just the disk browser (from a drive icon on the desktop)
+        launcher.refreshRunning()
+        launcher.browse(args[2])
+        if launcher.browsers.isEmpty { exit(1) }
+    } else {
+        launcher.window.makeKeyAndOrderFront(nil)
+    }
 }
 app.activate(ignoringOtherApps: true)
 app.run()

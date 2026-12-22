@@ -2441,6 +2441,11 @@ void ExtFSHostChanged(void)
 	WriteMacInt32(vcb + vcbLsMod, now);
 }
 
+bool ExtFSIsVolume(uint32 vcb)
+{
+	return vcb == mounted_vcb;
+}
+
 const char *ExtFSRootPath(void)
 {
 	return PrefsFindString("extfs");

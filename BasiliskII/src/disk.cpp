@@ -82,6 +82,7 @@ struct disk_drive_info {
 
 	int num;			// Drive number
 	void *fh;			// File handle
+	string path;		// The image file behind it
 	loff_t start_byte;	// Start of HFS partition on disk
 	uint32 num_blocks;	// Size in 512-byte blocks
 	bool to_be_mounted;	// Flag: drive must be mounted in accRun
@@ -180,8 +181,10 @@ void DiskInit(void)
 			str++;
 		}
 		void *fh = Sys_open(str, read_only);
-		if (fh)
+		if (fh) {
 			drives.push_back(disk_drive_info(fh, SysIsReadOnly(fh)));
+			drives.back().path = str;
+		}
 	}
 
 	// Empty slots for disk images inserted while running
@@ -231,6 +234,14 @@ bool DiskMountVolume(void *fh)
 		return true;
 	} else
 		return false;
+}
+
+
+// The disk image in a drive ("" if there is none)
+string DiskImagePath(int drive_number)
+{
+	drive_vec::iterator info = get_drive_info(drive_number);
+	return info != drives.end() && info->fh ? info->path : "";
 }
 
 
@@ -635,6 +646,7 @@ static void insert_pending_images(void)
 					reason = "The disk image could not be opened.";
 				} else {
 					info->fh = fh;
+					info->path = path;
 					WriteMacInt8(info->status + dsDiskInPlace, 0);
 					DiskMountVolume(fh);
 					info->read_only = todo[i].read_only || SysIsReadOnly(fh);

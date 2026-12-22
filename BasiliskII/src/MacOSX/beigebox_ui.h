@@ -21,6 +21,13 @@ extern void BeigeBoxKeepSeeThrough(void);
 extern void BeigeBoxSetClickThrough(bool on);
 extern void BeigeBoxBeep(void);
 
+// Show or remove the old Mac's drives on the host's desktop (see drive_icons.h)
+extern void BeigeBoxUpdateDriveIcons(bool show);
+
+// Open a disk image in the disk browser; copy a file or folder into the shared folder
+extern void BeigeBoxBrowseDisk(const char *path);
+extern void BeigeBoxCopyToShared(const char *path);
+
 // In video_sdl2.cpp
 extern void VideoToggleCoherence(void);
 extern bool VideoCoherenceWanted(void);

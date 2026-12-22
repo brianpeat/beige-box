@@ -256,12 +256,21 @@ normal window, at the size and place it had.
   of colors. That needs System 7.5 or later (the Display Manager).
 - Its windows move in front of or behind your Mac's windows as one group.
 - Programs that cover the whole screen with their own backdrop hide your desktop.
-- Its desktop icons sit on top of yours if they share a corner.
+- The old Mac's drives get icons on your desktop, in the bottom left corner until
+  you drag them elsewhere. Double-click a disk to look through it in the disk
+  browser (a read-only copy, because the old Mac is using it), or the shared folder
+  to open it in the Finder. Files dropped on the shared folder's icon are copied
+  into it. To use the old Mac's own drive icons instead, turn off **View > Drive
+  Icons on the Desktop in Coherence**, or right-click an icon.
+- The old Mac's other desktop icons (the Trash, CD-ROMs, files) stay its own, and
+  sit on top of yours if they share a corner.
 
 How it works: the desktop is painted in one color (RGB 7F 80 81) that is shown as
-see-through. Showing a color as see-through was done before in the "rootless" and
-chroma key modes of [zydeco's](https://github.com/zydeco/macemu/tree/rootless) and
-kanjitalk755's versions of Basilisk II.
+see-through. The old drive icons are found in the picture by their outline, which
+is Basilisk II's own, and left out. Showing a color as see-through was done before
+in the "rootless" and chroma key modes of
+[zydeco's](https://github.com/zydeco/macemu/tree/rootless) and kanjitalk755's
+versions of Basilisk II.
 
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
