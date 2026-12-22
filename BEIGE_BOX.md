@@ -145,9 +145,9 @@ ports and so on. From the launcher you can:
   `~/Library/Application Support/Beige Box/Disks`.
 - **Browse Disks**: open the selected machine's disks, any other disk image, or
   make a new blank disk image, in the disk browser (below).
-- Right-click a machine to duplicate it, delete it (its settings go to the
-  Trash; its disk images aren't touched), show it in the Finder, or make it
-  start automatically.
+- Right-click a machine to take or go back to snapshots (below), duplicate it, delete it
+  (its settings and snapshots go to the Trash; its disk images aren't touched), show it in
+  the Finder, or make it start automatically.
 
 **When Beige Box opens** (bottom left) picks between showing the launcher and
 starting one machine straight away. Hold Option while opening Beige Box to get the
@@ -189,6 +189,23 @@ choice and control panel settings). The first time the launcher opens, an older
 single `prefs` file becomes the first machine and is kept as `prefs (before
 machines)`. The support folder also has a `Shared` folder. Anything you put in a
 machine's shared folder appears on the old Mac as a disk called **Shared**.
+
+### Snapshots
+
+Before you install or try something, take a snapshot: right-click a machine in the
+launcher and choose **Snapshots…** (also in the Machine menu). It keeps the machine's
+disks, settings and PRAM as they are. **Go Back…** puts them all back, and first offers to
+take a snapshot of how things are now, so you can change your mind. Double-click a
+snapshot's name to change it.
+
+- Shut the old Mac down first; a snapshot can't be taken of, or put back on, disks in use.
+- On an APFS disk, which is what Macs have used since 2017, a snapshot takes no time and at
+  first no space. It grows as the old Mac's disk changes from it: **Space Used** is what
+  deleting it would free. If the disk image is on another drive, all of it is copied.
+- Read-only disks and the shared folder aren't included.
+- Machines can share a disk. Going back then changes it for all of them; Beige Box says so.
+- Snapshots are in the machine's folder, under `Snapshots`. They're no backup: they're on
+  the same drive as the rest.
 
 ### The disk browser
 
@@ -457,6 +474,12 @@ the built emulator against a pseudo-terminal that stands in for a USB adapter:
 
 ```
 sh tests/serial_port_test.sh
+```
+
+Snapshots, on made-up machines in a temporary folder:
+
+```
+sh tests/snapshot_test.sh
 ```
 
 ## License

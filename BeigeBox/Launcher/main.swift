@@ -216,6 +216,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     var timer: Timer?
     var settingsWindows: [SettingsController] = []
     var browsers: [DiskBrowser] = []
+    var snapshotWindows: [SnapshotsController] = []
     var setup: SetupController?
     let columns = 4
     lazy var preferences = PreferencesController()
@@ -295,6 +296,8 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         Machine.migrateOldPrefs()
         machines = Machine.all()
         running = Machine.runningProcesses()
+        // Its Mac may have been renamed or deleted
+        for c in snapshotWindows where !machines.contains(where: { $0.name == c.machine.name }) { c.window.close() }
         if selectedName == nil || !machines.contains(where: { $0.name == selectedName }) {
             selectedName = machines.first?.name
         }
@@ -428,11 +431,28 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         }
     }
 
+    @objc func snapshotsOfSelected() {
+        guard let m = selectedMachine else { return }
+        if let c = snapshotWindows.first(where: { $0.machine.name == m.name }) {
+            c.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let c = SnapshotsController(machine: m)
+        c.onClose = { [weak self, weak c] in self?.snapshotWindows.removeAll { $0 === c } }
+        c.isBrowsing = { [weak self] path in
+            self?.browsers.contains { ($0.volume.originalPath as NSString).resolvingSymlinksInPath == path } ?? false
+        }
+        c.isInSettings = { [weak self] in self?.settingsWindows.contains { $0.machine?.name == m.name } ?? false }
+        snapshotWindows.append(c)
+        c.window.makeKeyAndOrderFront(nil)
+    }
+
     @objc func duplicateSelected() {
         guard let m = selectedMachine else { return }
         let copy = Machine(name: Machine.uniqueName("\(m.name) copy"))
         do {
             try FileManager.default.copyItem(atPath: m.folder, toPath: copy.folder)
+            try? FileManager.default.removeItem(atPath: Snapshot.folder(of: copy))     // Those stay with the original
             var p = copy.prefs
             p.set([("title", [copy.name])])
             try p.write(to: copy.prefsPath)
@@ -452,7 +472,9 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         }
         let a = NSAlert()
         a.messageText = "Delete \(m.name)?"
-        a.informativeText = "Its settings move to the Trash. Its disk images aren't touched."
+        let snapshots = Snapshot.all(of: m).count
+        a.informativeText = "Its settings\(snapshots == 0 ? "" : snapshots == 1 ? " and its snapshot" : " and its \(snapshots) snapshots") move to the Trash. "
+            + "Its disk images aren't touched."
         a.addButton(withTitle: "Move to Trash")
         a.addButton(withTitle: "Cancel")
         a.beginSheetModal(for: window) { r in
@@ -499,6 +521,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         menu.addItem(.separator())
         let auto = menu.addItem(withTitle: "Start Automatically", action: #selector(toggleAutoStart), keyEquivalent: "")
         auto.state = LauncherSettings.load().autoStart == m.name ? .on : .off
+        menu.addItem(withTitle: "Snapshots…", action: #selector(snapshotsOfSelected), keyEquivalent: "")
         menu.addItem(withTitle: "Duplicate", action: #selector(duplicateSelected), keyEquivalent: "")
         menu.addItem(withTitle: "Show in Finder", action: #selector(showSelectedInFinder), keyEquivalent: "")
         menu.addItem(.separator())
@@ -646,6 +669,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(startSelected), #selector(settingsForSelected), #selector(duplicateSelected),
+             #selector(snapshotsOfSelected),
              #selector(deleteSelected), #selector(showSelectedInFinder), #selector(toggleAutoStart):
             return selectedMachine != nil
         default:
@@ -718,6 +742,7 @@ func buildMenus(launcher: LauncherController?) {
         mm.addItem(withTitle: "Start", action: #selector(LauncherController.startSelected), keyEquivalent: "r").target = l
         mm.addItem(withTitle: "Settings…", action: #selector(LauncherController.settingsForSelected), keyEquivalent: ",").target = l
         mm.addItem(withTitle: "Start Automatically", action: #selector(LauncherController.toggleAutoStart), keyEquivalent: "").target = l
+        mm.addItem(withTitle: "Snapshots…", action: #selector(LauncherController.snapshotsOfSelected), keyEquivalent: "").target = l
         mm.addItem(withTitle: "Duplicate", action: #selector(LauncherController.duplicateSelected), keyEquivalent: "d").target = l
         mm.addItem(withTitle: "Show in Finder", action: #selector(LauncherController.showSelectedInFinder), keyEquivalent: "").target = l
         mm.addItem(.separator())

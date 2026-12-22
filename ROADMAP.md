@@ -26,8 +26,6 @@ and the disk browser (3).
    images.
 4. **Open from the Finder.** Double-click a disk image, or drop it on the Dock
    icon, to open it in Beige Box.
-5. **One-click disk backup.** An instant copy of a disk (an APFS clone, which
-   takes no extra space at first) before risky installs, with a way to roll back.
 6. **Real host mounting (parked).** A file system extension (FSKit) so old disks
    mount in the Finder like any other disk. Parked in favor of the disk browser;
    may need a paid Apple developer account for signing.
@@ -105,3 +103,4 @@ Agreed order for the next steps: 21, 22, then 23 with printing (10).
 - Disk Copy and ShrinkWrap .img files mount directly.
 - Disks mounted while running are let go when the old Mac restarts.
 - The web proxy limits pictures on Macs with little memory, so iCab doesn't crash.
+- Snapshots of a machine's disks, settings and PRAM, to go back to (was 5).
