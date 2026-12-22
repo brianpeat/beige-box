@@ -36,6 +36,7 @@
 #include "beigebox_ui.h"
 #include "drive_icons.h"
 #include "modern_look.h"
+#include "sticky_menus.h"
 
 static NSString *prefs_file = nil;
 static NSWindow *emulator_window = nil;
@@ -355,12 +356,20 @@ static NSInteger window_look(void)
 	return [[NSUserDefaults standardUserDefaults] integerForKey:@"WindowLook"];
 }
 
+// Menus stay open after a click, unless it's turned off
+static bool menus_stay_open(void)
+{
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	return [defaults objectForKey:@"MenusStayOpen"] == nil || [defaults boolForKey:@"MenusStayOpen"];
+}
+
 // Called 60 times a second
 void BeigeBoxLookTick(bool coherence)
 {
 	@autoreleasepool {
 		const NSInteger look = window_look();
 		ModernLookSet(look == LOOK_ALWAYS || (look == LOOK_COHERENCE && coherence));
+		StickyMenusSet(menus_stay_open());
 	}
 }
 
@@ -377,6 +386,7 @@ void BeigeBoxLookTick(bool coherence)
 - (void)toggleCoherence:(id)sender;
 - (void)toggleDriveIcons:(id)sender;
 - (void)chooseLook:(NSMenuItem *)sender;
+- (void)toggleMenusStayOpen:(id)sender;
 @end
 
 @implementation BeigeBoxActions
@@ -456,8 +466,15 @@ void BeigeBoxLookTick(bool coherence)
 	[[NSUserDefaults standardUserDefaults] setInteger:sender.tag forKey:@"WindowLook"];
 }
 
+- (void)toggleMenusStayOpen:(id)sender
+{
+	[[NSUserDefaults standardUserDefaults] setBool:!menus_stay_open() forKey:@"MenusStayOpen"];
+}
+
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+	if (item.action == @selector(toggleMenusStayOpen:))
+		item.state = menus_stay_open() ? NSControlStateValueOn : NSControlStateValueOff;
 	if (item.action == @selector(chooseLook:))
 		item.state = item.tag == window_look() ? NSControlStateValueOn : NSControlStateValueOff;
 	if (item.action == @selector(toggleDriveIcons:))
@@ -648,6 +665,7 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			NSMenuItem *look_item = [[NSMenuItem alloc] initWithTitle:@"OS X Windows" action:nil keyEquivalent:@""];
 			look_item.submenu = look;
 			[view addItem:look_item];
+			add_item(view, @"Menus Stay Open After a Click", @selector(toggleMenusStayOpen:), @"");
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];

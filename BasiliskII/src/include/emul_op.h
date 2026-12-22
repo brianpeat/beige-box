@@ -98,6 +98,7 @@ enum {
 	M68K_EMUL_OP_BEIGEBOX_LAUNCHED,	// Beige Box: after _Launch
 	M68K_EMUL_OP_BEIGEBOX_WINDOW,	// Beige Box: before a window or control routine
 	M68K_EMUL_OP_BEIGEBOX_WINDOWED,	// Beige Box: after it
+	M68K_EMUL_OP_BEIGEBOX_MENU,		// Beige Box: MenuSelect(), PopUpMenuSelect() (menus that stay open)
 	M68K_EMUL_OP_MAX				// highest number
 };
 

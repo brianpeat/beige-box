@@ -367,6 +367,16 @@ versions of Basilisk II.
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
 
+### Menus that stay open
+
+Before Mac OS 8, a menu closed as soon as the mouse button came up. In Beige Box, a click
+opens a menu and it stays open, as on today's Mac: move to an item and click it, or click
+somewhere else or press Escape to close the menu without choosing anything. Pressing,
+dragging and letting go still works too. It covers the menu bar and pop-up menus, and needs
+nothing installed on the old Mac. **View > Menus Stay Open After a Click** turns it off.
+
+As ever on these systems, other programs on the old Mac wait while a menu is open.
+
 ### A modern look (optional)
 
 **View > OS X Windows** gives the old Mac a look closer to today's macOS: round red and
@@ -387,8 +397,9 @@ MDEF 0, MBDF 0), which still decides where things are and what a click does, so 
 notice nothing. Anything a theme program like Kaleidoscope draws is left alone. Tested in
 7.6.1 with the Finder, SimpleText, Find File, control panels and Deluxe Music 2.5.
 
-**Kaleidoscope** is another way, with many themes. Kaleidoscope 2.3.1 is a shareware control panel that redraws the windows, menus and
-buttons of the old Mac with themes. It isn't included here, but a theme for it is:
+**Kaleidoscope** is another way, with many themes. Kaleidoscope 2.3.1 is a shareware
+control panel that redraws the windows, menus and buttons of the old Mac. It isn't
+included here, but a theme for it is:
 `BeigeBox/Theme/Beige Box Modern.bin`, with round red, yellow and green buttons at the
 left of the title bar, rounded corners, light gray windows and blue highlights.
 

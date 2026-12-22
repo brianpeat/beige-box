@@ -40,6 +40,7 @@
 #include "scsi.h"
 #include "video.h"
 #include "scroll_wheel.h"
+#include "sticky_menus.h"
 #include "low_launch.h"
 #include "modern_look.h"
 #include "audio.h"
@@ -617,6 +618,10 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 
 		case M68K_EMUL_OP_BEIGEBOX_WINDOWED:	// Beige Box: after a drawing routine
 			ModernLookAfter(r);
+			break;
+
+		case M68K_EMUL_OP_BEIGEBOX_MENU:	// Beige Box: a menu opens (menus that stay open)
+			StickyMenusOpening(r);
 			break;
 
 		case M68K_EMUL_OP_IDLE_TIME:	// SynchIdleTime() patch

@@ -35,6 +35,7 @@
 #include "version.h"
 #include "slot_rom.h"
 #include "modern_look.h"
+#include "sticky_menus.h"
 
 
 // Temporary buffer for slot ROM
@@ -49,6 +50,7 @@ static int slot_rom_size = 0;
 // Beige Box: Mac addresses of the screen resizing routines
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
 uint32 SlotROMLookProcs[LOOK_KINDS];
+uint32 SlotROMStickyProcs[STICKY_KINDS];
 uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0, SlotROMOpenDriveProc = 0, SlotROMFinderProc = 0;
 uint32 SlotROMLaunchDone = 0, SlotROMTempMaxMemProc = 0, SlotROMTempNewHandleProc = 0, SlotROMTempHandleProc = 0;
 
@@ -582,6 +584,15 @@ bool InstallSlotROM(void)
 	Word(0x508f);						// addq.l #8,sp
 	Word(0x4ed0);						// jmp (a0)
 
+	// In front of MenuSelect and PopUpMenuSelect (see sticky_menus.cpp)
+	uint32 stickyProcs[STICKY_KINDS];
+	for (int kind = 0; kind < STICKY_KINDS; kind++) {
+		stickyProcs[kind] = p;
+		Word(0x7000 | kind);				// moveq #kind,d0
+		Word(M68K_EMUL_OP_BEIGEBOX_MENU);
+		Word(0x4ed0);						// jmp (a0)
+	}
+
 	// Beige Box: bring the Finder to the front. a2 = cleared block with 0: process
 	// serial number, 8: ProcessInfoRec; returns d3 = OSErr
 	uint32 finderProc = p;
@@ -813,6 +824,8 @@ bool InstallSlotROM(void)
 	SlotROMAlertVolumeProc = ROMBaseMac + ROMSize - slot_rom_size + alertVolumeProc;
 	for (int kind = 0; kind < LOOK_KINDS; kind++)
 		SlotROMLookProcs[kind] = ROMBaseMac + ROMSize - slot_rom_size + lookProcs[kind];
+	for (int kind = 0; kind < STICKY_KINDS; kind++)
+		SlotROMStickyProcs[kind] = ROMBaseMac + ROMSize - slot_rom_size + stickyProcs[kind];
 	SlotROMTrackControl = ROMBaseMac + ROMSize - slot_rom_size + trackControl;
 	SlotROMGetMouse = ROMBaseMac + ROMSize - slot_rom_size + getMouse;
 	SlotROMOpenDriveProc = ROMBaseMac + ROMSize - slot_rom_size + openDriveProc;

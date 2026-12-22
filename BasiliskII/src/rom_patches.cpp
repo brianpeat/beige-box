@@ -39,6 +39,7 @@
 
 #include "rom_patches.h"
 #include "modern_look.h"
+#include "sticky_menus.h"
 #include "scc.h"
 #include "via.h"
 
@@ -761,6 +762,7 @@ void InstallDrivers(uint32 pb)
 
 	// Before programs get their own trap tables
 	ModernLookInstall();
+	StickyMenusReset();
 }
 
 

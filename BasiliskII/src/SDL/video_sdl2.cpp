@@ -74,6 +74,7 @@
 #include "user_strings.h"
 #include "video.h"
 #include "scroll_wheel.h"
+#include "sticky_menus.h"
 #include "video_defs.h"
 #include "video_blit.h"
 #include "vm_alloc.h"
@@ -2482,6 +2483,7 @@ void VideoInterrupt(void)
 	check_window_resize();
 	coherence_tick();
 	BeigeBoxLookTick(coherence_state == COHERENCE_ON);
+	StickyMenusTick();
 	VideoResizeTick();
 #endif
 
@@ -3060,7 +3062,7 @@ static void handle_events(void)
 			case SDL_MOUSEBUTTONDOWN: {
 				unsigned int button = event.button.button;
 				if (button == SDL_BUTTON_LEFT)
-					ADBMouseDown(0);
+					StickyMenusMouseDown();
 				else if (button == SDL_BUTTON_RIGHT)
 					ADBMouseDown(1);
 				else if (button == SDL_BUTTON_MIDDLE)
@@ -3070,7 +3072,7 @@ static void handle_events(void)
 			case SDL_MOUSEBUTTONUP: {
 				unsigned int button = event.button.button;
 				if (button == SDL_BUTTON_LEFT)
-					ADBMouseUp(0);
+					StickyMenusMouseUp();
 				else if (button == SDL_BUTTON_RIGHT)
 					ADBMouseUp(1);
 				else if (button == SDL_BUTTON_MIDDLE)
@@ -3082,7 +3084,7 @@ static void handle_events(void)
 			case SDL_MOUSEMOTION:
 				if (mouse_grabbed) {
 					drv->mouse_moved(event.motion.xrel, event.motion.yrel);
-				} else {
+				} else if (!StickyMenusMouseMoved(event.motion.x, event.motion.y)) {
 					drv->mouse_moved(event.motion.x, event.motion.y);
 				}
 				break;
@@ -3136,6 +3138,8 @@ static void handle_events(void)
 			// Keyboard
 			case SDL_KEYDOWN: {
 				if (event.key.repeat)
+					break;
+				if (event.key.keysym.sym == SDLK_ESCAPE && !mouse_grabbed && StickyMenusCancel())
 					break;
 				int code = CODE_INVALID;
 				if (use_keycodes && event2keycode(event.key, true) != CODE_HOTKEY)
@@ -3193,6 +3197,12 @@ static void handle_events(void)
 					// Force a complete window refresh when activating, to avoid redraw artifacts otherwise.
 					case SDL_WINDOWEVENT_RESTORED:
 						force_complete_window_refresh();
+						break;
+
+					// Beige Box: a click in another program closes the old Mac's menu
+					case SDL_WINDOWEVENT_FOCUS_LOST:
+						if (!mouse_grabbed)
+							StickyMenusCancel();
 						break;
 				}
 				break;
