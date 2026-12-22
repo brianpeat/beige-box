@@ -37,6 +37,7 @@
 #include "cdrom.h"
 #include "scsi.h"
 #include "video.h"
+#include "scroll_wheel.h"
 #include "audio.h"
 #include "ether.h"
 #include "extfs.h"
@@ -88,6 +89,7 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			D(bug("*** RESET ***\n"));
 			tick_inhibit = true;
 			VideoGuestReset();
+			ScrollReset();
 			CDROMRemount(); // for System 7.x
 			TimerReset();
 			EtherReset();
@@ -573,8 +575,16 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			r->d[0] = DebugUtil(r->d[0]);
 			break;
 
-		case M68K_EMUL_OP_BEIGEBOX_GNE:	// Beige Box: GetNextEvent filter (screen resizing)
+		case M68K_EMUL_OP_BEIGEBOX_GNE:	// Beige Box: GetNextEvent filter (screen resizing, scrolling)
 			VideoGNEFilter(r);
+			break;
+
+		case M68K_EMUL_OP_BEIGEBOX_TRACK:	// Beige Box: TrackControl() (scrolling)
+			ScrollTrackControl(r);
+			break;
+
+		case M68K_EMUL_OP_BEIGEBOX_MOUSE:	// Beige Box: GetMouse() (scrolling)
+			ScrollGetMouse(r);
 			break;
 
 		case M68K_EMUL_OP_IDLE_TIME:	// SynchIdleTime() patch

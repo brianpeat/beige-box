@@ -91,7 +91,9 @@ enum {
 	M68K_EMUL_OP_DEBUGUTIL,
 	M68K_EMUL_OP_IDLE_TIME,
 	M68K_EMUL_OP_SUSPEND,
-	M68K_EMUL_OP_BEIGEBOX_GNE,		// Beige Box: GetNextEvent filter (screen resizing)
+	M68K_EMUL_OP_BEIGEBOX_GNE,		// Beige Box: GetNextEvent filter (screen resizing, scrolling)
+	M68K_EMUL_OP_BEIGEBOX_TRACK,	// Beige Box: TrackControl() (scrolling)
+	M68K_EMUL_OP_BEIGEBOX_MOUSE,	// Beige Box: GetMouse() (scrolling)
 	M68K_EMUL_OP_MAX				// highest number
 };
 

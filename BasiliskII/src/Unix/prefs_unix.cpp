@@ -33,7 +33,7 @@ prefs_desc platform_prefs_items[] = {
 	{"etherconfig", TYPE_STRING, false,    "path of network config script"},
 	{"keycodes", TYPE_BOOLEAN, false,      "use keycodes rather than keysyms to decode keyboard"},
 	{"keycodefile", TYPE_STRING, false,    "path of keycode translation file"},
-	{"mousewheelmode", TYPE_INT32, false,  "mouse wheel support mode (0=page up/down, 1=cursor up/down, 2=off)"},
+	{"mousewheelmode", TYPE_INT32, false,  "mouse wheel support mode (0=page up/down, 1=cursor up/down, 2=off, 3=scroll bars)"},
 	{"mousewheellines", TYPE_INT32, false, "number of lines to scroll in mouse wheel mode 1"},
 #else
 	{"fbdevicefile", TYPE_STRING, false,   "path of frame buffer device specification file"},
@@ -340,7 +340,11 @@ void AddPlatformPrefsDefaults(void)
 {
 	PrefsAddBool("keycodes", false);
 	PrefsReplaceString("extfs", "/");
+#ifdef __APPLE__
+	PrefsReplaceInt32("mousewheelmode", 3);
+#else
 	PrefsReplaceInt32("mousewheelmode", 1);
+#endif
 	PrefsReplaceInt32("mousewheellines", 3);
 #ifdef __linux__
 	if (access("/dev/sound/dsp", F_OK) == 0)

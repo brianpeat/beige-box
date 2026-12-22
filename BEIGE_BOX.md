@@ -220,10 +220,12 @@ proxy for old browsers**. Its HTML rules and character table follow
 
 - **Copy and paste** works both ways: copy text (with its fonts and styles) or a
   picture on one Mac and paste it on the other.
-- **Scrolling:** old programs don't know about scroll wheels, so the wheel or
-  trackpad presses keys. Choose arrow keys (3 lines per step), Page Up and Page
-  Down, or off, under **Scroll wheel** in the machine's settings. Trackpad swipes
-  are added up, so a small swipe scrolls a little.
+- **Scrolling:** a wheel or trackpad moves the scroll bars of the active window, up,
+  down and sideways, when the pointer is over it. Old programs don't know about
+  scroll wheels, so they are told that a scroll bar's arrow was clicked. Works in the
+  Finder, SimpleText, Open dialogs, Deluxe Music and iCab. If a program doesn't
+  respond, choose arrow keys or Page Up and Page Down under **Scroll wheel** in the
+  machine's settings (or turn it off).
 - **Clock:** the old Mac's clock follows this Mac's, and at startup it gets this
   Mac's time zone and daylight saving (the Map and Date & Time control panels).
 - **Window position** is remembered for each machine, and the window stays put

@@ -26,5 +26,6 @@ extern void ChecksumSlotROM(void);
 
 // Beige Box: Mac addresses of the screen resizing routines in the slot ROM
 extern uint32 SlotROMResizeFilter, SlotROMResizeProc, SlotROMNewDeskProc, SlotROMCopyDeskProc, SlotROMSetDeskProc, SlotROMAlertVolumeProc;
+extern uint32 SlotROMTrackControl, SlotROMGetMouse, SlotROMTestControlProc;	// For scrolling (see scroll_wheel.cpp)
 
 #endif

@@ -47,6 +47,7 @@ static int slot_rom_size = 0;
 
 // Beige Box: Mac addresses of the screen resizing routines
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
+uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0;
 
 
 /*
@@ -423,6 +424,52 @@ bool InstallSlotROM(void)
 	Word(0x301f);						// move.w (sp)+,d0
 	Word(0x4e75);						// done: rts
 
+	// Beige Box: scrolling with the host's wheel or trackpad (see scroll_wheel.cpp)
+	uint32 trackControl = p;			// In place of TrackControl() while we click a scroll bar's arrow
+	Word(M68K_EMUL_OP_BEIGEBOX_TRACK);	//                      d0 = times to call a0 (0 = go on to it), d1 = part
+	Word(0x4a40);						// tst.w d0
+	Word(0x6602);						// bne.s +2
+	Word(0x4ed0);						// jmp (a0)             the old TrackControl
+	Word(0x48e7); Word(0x1830);			// movem.l d3-d4/a2-a3,-(sp)
+	Word(0x3600);						// move.w d0,d3
+	Word(0x3801);						// move.w d1,d4
+	Word(0x2448);						// movea.l a0,a2        actionProc
+	Word(0x266f); Word(0x001c);			// movea.l 28(sp),a3    theControl
+	Word(0x200a);						// move.l a2,d0
+	Word(0x670a);						// beq.s done
+	Word(0x2f0b);						// loop: move.l a3,-(sp)
+	Word(0x3f04);						// move.w d4,-(sp)
+	Word(0x4e92);						// jsr (a2)
+	Word(0x5343);						// subq.w #1,d3
+	Word(0x66f6);						// bne.s loop
+	Word(0x3f44); Word(0x0020);			// done: move.w d4,32(sp)  result
+	Word(0x4cdf); Word(0x0c18);			// movem.l (sp)+,d3-d4/a2-a3
+	Word(0x205f);						// movea.l (sp)+,a0     return address
+	Word(0x4fef); Word(0x000c);			// lea 12(sp),sp        drop the parameters
+	Word(0x4ed0);						// jmp (a0)
+	uint32 getMouse = p;				// In place of GetMouse(), at the same time
+	Word(M68K_EMUL_OP_BEIGEBOX_MOUSE);	//                      d0 = 0: go on to a0
+	Word(0x4a40);						// tst.w d0
+	Word(0x6602);						// bne.s +2
+	Word(0x4ed0);						// jmp (a0)             the old GetMouse
+	Word(0x205f);						// movea.l (sp)+,a0     return address
+	Word(0x588f);						// addq.l #4,sp         drop the parameter
+	Word(0x4ed0);						// jmp (a0)
+	uint32 testControlProc = p;			// a2 = ControlHandle, a3 = its window, d3 = point; returns d3 = part code
+	Word(0x598f);						// subq.l #4,sp
+	Word(0x204f);						// movea.l sp,a0
+	Word(0x2f08);						// move.l a0,-(sp)
+	Word(0xa874);						// _GetPort
+	Word(0x2f0b);						// move.l a3,-(sp)
+	Word(0xa873);						// _SetPort
+	Word(0x558f);						// subq.l #2,sp         result
+	Word(0x2f0a);						// move.l a2,-(sp)
+	Word(0x2f03);						// move.l d3,-(sp)
+	Word(0xa966);						// _TestControl
+	Word(0x361f);						// move.w (sp)+,d3
+	Word(0xa873);						// _SetPort             (the one from before)
+	Word(0x4e75);						// rts
+
 	vidDrvrDir = p;						// Driver directory
 	Offs(0x02, videoDrvr);				// sMacOS68020
 	EndOfList();
@@ -560,6 +607,9 @@ bool InstallSlotROM(void)
 	SlotROMCopyDeskProc = ROMBaseMac + ROMSize - slot_rom_size + copyDeskProc;
 	SlotROMSetDeskProc = ROMBaseMac + ROMSize - slot_rom_size + setDeskProc;
 	SlotROMAlertVolumeProc = ROMBaseMac + ROMSize - slot_rom_size + alertVolumeProc;
+	SlotROMTrackControl = ROMBaseMac + ROMSize - slot_rom_size + trackControl;
+	SlotROMGetMouse = ROMBaseMac + ROMSize - slot_rom_size + getMouse;
+	SlotROMTestControlProc = ROMBaseMac + ROMSize - slot_rom_size + testControlProc;
 
 	// Calculate checksum
 	ChecksumSlotROM();

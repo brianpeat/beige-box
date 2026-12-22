@@ -73,6 +73,7 @@
 #include "prefs.h"
 #include "user_strings.h"
 #include "video.h"
+#include "scroll_wheel.h"
 #include "video_defs.h"
 #include "video_blit.h"
 #include "vm_alloc.h"
@@ -3069,6 +3070,23 @@ static void handle_events(void)
 				// for every event. Mode 2 turns the wheel off.
 				static float wheel_sum = 0;
 				if (mouse_wheel_mode == 2) break;
+#ifdef BEIGEBOX_RESIZE
+				if (mouse_wheel_mode == 3) {	// Move the old Mac's scroll bars
+					static float lines_down = 0, lines_right = 0;
+					float down = -(event.wheel.preciseY ? event.wheel.preciseY : event.wheel.y) * mouse_wheel_lines;
+					const float right = (event.wheel.preciseX ? event.wheel.preciseX : event.wheel.x) * mouse_wheel_lines;
+					if (mouse_wheel_reverse) down = -down;
+					if (fabsf(down) >= fabsf(right))	// Not a bit of both
+						lines_down += down;
+					else
+						lines_right += right;
+					const int v = (int)lines_down, h = (int)lines_right;
+					lines_down -= v;
+					lines_right -= h;
+					ScrollWheel(v, h);
+					break;
+				}
+#endif
 				float dy = event.wheel.preciseY;
 				if (dy == 0) dy = event.wheel.y;
 				if (dy == 0) break;

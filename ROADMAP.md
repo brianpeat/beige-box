@@ -84,6 +84,7 @@ and the disk browser (3).
 - Icons on the host's desktop for the old Mac's drives, in Coherence (optional).
 - Soft shadows around the old Mac's windows, in Coherence.
 - A quieter alert sound (`alertvolume`).
+- The wheel or trackpad moves the old Mac's scroll bars, instead of pressing keys.
 - A Kaleidoscope theme that looks more like today's macOS.
 - Disk browser for HFS images: drag in and out with resource forks, new
   folders, rename, delete, new blank disks, read-only copies of disks in use.
