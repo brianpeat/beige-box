@@ -15,4 +15,14 @@ extern void BeigeBoxWindowCreated(void *nswindow);
 // A file or folder was dropped on the emulator window
 extern void BeigeBoxHandleDrop(const char *path);
 
+// Coherence mode: make the window see-through (or normal again), let clicks through it
+extern void BeigeBoxSetCoherenceWindow(bool on);
+extern void BeigeBoxKeepSeeThrough(void);
+extern void BeigeBoxSetClickThrough(bool on);
+extern void BeigeBoxBeep(void);
+
+// In video_sdl2.cpp
+extern void VideoToggleCoherence(void);
+extern bool VideoCoherenceWanted(void);
+
 #endif

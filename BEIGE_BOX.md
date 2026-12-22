@@ -40,6 +40,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
 | Resizing the window resizes the old Mac's screen | Works (tested wider and narrower in the Finder) |
+| Coherence: the old Mac's windows on your desktop | Works in the Finder and SimpleText; experimental |
 | Web proxy for old browsers | Works with iCab 2.9.9 (68k) on System 7.6.1 |
 | Launcher with several machines | Works |
 | Disk browser (HFS images on the host) | Works; read-only copy while a running Mac uses the disk |
@@ -241,6 +242,26 @@ The switch happens the next time a program on the old Mac checks for events,
 which is almost always right away. Sizes: 512×384, 640×480, 800×600, 832×624,
 1024×768, 1152×870, 1280×960, 1280×1024, 1440×900, 1600×1200, 1680×1050,
 1920×1080 and 1920×1200, up to your display's size.
+
+### Coherence (experimental)
+
+**View > Coherence** hides the old Mac's desktop and lets its windows, menus and
+icons float on yours, with its menu bar just below your own. The empty middle of
+the menu bar is cut out, leaving the menus on the left and the clock and program
+menu on the right. Clicks between the windows, or in that gap, go through to
+whatever is behind them. Choose it again to go back to the
+normal window, at the size and place it had.
+
+- The old Mac's screen is set to fill the display its window is on, in millions
+  of colors. That needs System 7.5 or later (the Display Manager).
+- Its windows move in front of or behind your Mac's windows as one group.
+- Programs that cover the whole screen with their own backdrop hide your desktop.
+- Its desktop icons sit on top of yours if they share a corner.
+
+How it works: the desktop is painted in one color (RGB 7F 80 81) that is shown as
+see-through. Showing a color as see-through was done before in the "rootless" and
+chroma key modes of [zydeco's](https://github.com/zydeco/macemu/tree/rootless) and
+kanjitalk755's versions of Basilisk II.
 
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.

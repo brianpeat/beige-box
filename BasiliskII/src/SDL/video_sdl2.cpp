@@ -89,6 +89,21 @@ static vector<VIDEO_MODE> VideoModes;
 #if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
 #define BEIGEBOX_RESIZE 1
 static volatile Uint32 resize_changed_at = 0;	// When the user last changed the window size (0 = done)
+
+// Beige Box: Coherence mode (see coherence_tick())
+enum {
+	COHERENCE_OFF,
+	COHERENCE_ENTERING,		// Waiting for the old Mac to switch to the big screen
+	COHERENCE_ON,
+	COHERENCE_LEAVING		// Waiting for it to switch back
+};
+static volatile int coherence_state = COHERENCE_OFF;
+static volatile bool coherence_wanted = false;
+static vector<uint8> coherence_mask;			// For each pixel: is there something of the old Mac's (not its cursor)?
+static const int COHERENCE_FIRST_ID = 0x8e;		// Resolutions that fill each display
+static const int COHERENCE_MAX_DISPLAYS = 6;
+static void coherence_find_gap(SDL_Rect &r);
+static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_pitch, const SDL_Rect &r);
 #endif
 
 // Display types
@@ -536,6 +551,33 @@ static void add_mode(int type, int width, int height, int resolution_id, int byt
 	VideoModes.push_back(mode);
 }
 
+#ifdef BEIGEBOX_RESIZE
+// Beige Box: one size for each display that fills it below the menu bar, for Coherence mode
+static void add_coherence_modes(int max_depth)
+{
+	const int n = std::min(SDL_GetNumVideoDisplays(), COHERENCE_MAX_DISPLAYS);
+	for (int i = 0; i < n; i++) {
+		SDL_Rect r;
+		if (SDL_GetDisplayUsableBounds(i, &r) != 0)
+			continue;
+		VIDEO_MODE mode;
+		VIDEO_MODE_X = std::min(r.w, 4080) & ~15;	// QuickDraw's rows can't be longer than 16K
+		VIDEO_MODE_Y = r.h;
+		bool have = false;
+		for (size_t j = 0; j < VideoModes.size(); j++)
+			have = have || (VideoModes[j].x == mode.x && VideoModes[j].y == mode.y);
+		if (have || mode.x < 512 || mode.y < 342)
+			continue;
+		VIDEO_MODE_RESOLUTION = COHERENCE_FIRST_ID + i;
+		for (int d = VIDEO_DEPTH_1BIT; d <= max_depth; d++) {
+			VIDEO_MODE_ROW_BYTES = TrivialBytesPerRow(mode.x, (video_depth)d);
+			VIDEO_MODE_DEPTH = (video_depth)d;
+			VideoModes.push_back(mode);
+		}
+	}
+}
+#endif
+
 // Set Mac frame layout and base address (uses the_buffer/MacFrameBaseMac)
 static void set_mac_frame_buffer(SDL_monitor_desc &monitor, int depth, bool native_byte_order)
 {
@@ -725,6 +767,9 @@ static void shutdown_sdl_video()
 static float get_mag_rate()
 {
 	float m;
+#ifdef BEIGEBOX_RESIZE
+	if (coherence_state != COHERENCE_OFF) return 1;
+#endif
 	const char *s = PrefsFindString("mag_rate");
 	if (s == NULL || sscanf(s, "%f", &m) != 1) return 1;
 	return m < 1 ? 1 : m > 4 ? 4 : m;
@@ -768,8 +813,11 @@ static SDL_Surface *init_sdl_video(int width, int height, int depth, Uint32 flag
 		} else if (old_window_width != m * window_width || old_window_height != m * window_height) {
 #ifdef BEIGEBOX_RESIZE
 			// Same kind of window, new size: resize it where it is
-			SDL_SetWindowResizable(sdl_window, (window_flags & SDL_WINDOW_RESIZABLE) ? SDL_TRUE : SDL_FALSE);
-			SDL_SetWindowSize(sdl_window, m * window_width, m * window_height);
+			// (in Coherence mode, coherence_tick() sets the window up)
+			if (coherence_state == COHERENCE_OFF) {
+				SDL_SetWindowResizable(sdl_window, (window_flags & SDL_WINDOW_RESIZABLE) ? SDL_TRUE : SDL_FALSE);
+				SDL_SetWindowSize(sdl_window, m * window_width, m * window_height);
+			}
 #else
 			delete_sdl_video_window();
 #endif
@@ -983,6 +1031,11 @@ static int present_sdl_video()
 	}
 	UNLOCK_PALETTE; // passed potential deadlock, can unlock palette
 	
+#ifdef BEIGEBOX_RESIZE
+	if (coherence_state == COHERENCE_ON && host_surface == guest_surface)
+		coherence_find_gap(sdl_update_video_rect);
+#endif
+
     // Update the host OS' texture
 	uint8_t *srcPixels = (uint8_t *)host_surface->pixels +
 		sdl_update_video_rect.y * host_surface->pitch +
@@ -994,6 +1047,11 @@ static int present_sdl_video()
 		SDL_UnlockMutex(sdl_update_video_mutex);
 		return -1;
 	}
+#ifdef BEIGEBOX_RESIZE
+	if (coherence_state == COHERENCE_ON && host_surface == guest_surface)
+		coherence_copy(dstPixels, dstPitch, srcPixels, host_surface->pitch, sdl_update_video_rect);
+	else
+#endif
 	for (int y = 0; y < sdl_update_video_rect.h; y++) {
 		memcpy(dstPixels, srcPixels, sdl_update_video_rect.w << 2);
 		srcPixels += host_surface->pitch;
@@ -1590,6 +1648,9 @@ bool VideoInit(bool classic)
 				for (int d = VIDEO_DEPTH_1BIT; d <= default_depth; d++)
 					add_mode(display_type, w, h, video_modes[i].resolution_id, TrivialBytesPerRow(w, (video_depth)d), d);
 			}
+#ifdef BEIGEBOX_RESIZE
+			add_coherence_modes(default_depth);
+#endif
 		}
 	} else if (display_type == DISPLAY_SCREEN) {
 		for (int i = 0; video_modes[i].w != 0; i++) {
@@ -1855,7 +1916,7 @@ void VideoVBL(void)
 // screen size that fits and ask the old Mac to switch to it
 static void check_window_resize(void)
 {
-	if (resize_changed_at == 0 || drv == NULL || sdl_window == NULL)
+	if (coherence_state != COHERENCE_OFF || resize_changed_at == 0 || drv == NULL || sdl_window == NULL)
 		return;
 	if (SDL_GetTicks() - resize_changed_at < 300)
 		return;
@@ -1894,6 +1955,321 @@ static void check_window_resize(void)
 	if (best->resolution_id != cur.resolution_id)
 		VideoRequestResolution(best->resolution_id);
 }
+
+/*
+ *  Beige Box: Coherence mode
+ *
+ *  The old Mac's windows, menus and icons float on the host's desktop. Its
+ *  screen is set to the size of the display below the host's menu bar, in
+ *  millions of colors, with the desktop painted in one key color. The window
+ *  loses its frame and becomes see-through wherever that color shows, and lets
+ *  clicks there through to whatever is behind it.
+ */
+
+static struct {
+	uint32 id;					// Target resolution
+	SDL_Rect bounds;			// Where the window goes
+	uint32 old_id;				// What to go back to
+	video_depth old_depth;
+	int old_x, old_y;
+	Uint32 since;				// When the current state started
+	bool through;				// Clicks go through the window
+	Uint32 pressed_at;			// When a mouse button was last down
+	Uint32 checked_at;			// When we last checked that the desktop is hidden
+} coherence;
+
+void VideoToggleCoherence(void)
+{
+	coherence_wanted = !coherence_wanted;
+}
+
+bool VideoCoherenceWanted(void)
+{
+	return coherence_wanted;
+}
+
+// The old Mac draws its own cursor; this is where (low memory CrsrRect: top,
+// left, bottom, right), with some room around it
+static SDL_Rect coherence_cursor(void)
+{
+	const int t = (int16)ReadMacInt16(0x83c) - 2, l = (int16)ReadMacInt16(0x83e) - 2;
+	const int b = (int16)ReadMacInt16(0x840) + 2, r = (int16)ReadMacInt16(0x842) + 2;
+	const SDL_Rect rect = {l, t, r - l, b - t};
+	return rect;
+}
+
+/*
+ *  The old Mac's menu bar is mostly empty on a big screen, so its middle is cut
+ *  out, between the menus on the left and the clock and icons on the right.
+ */
+
+static int menu_bar_height = 0;					// 0 = nothing to cut
+static int gap_left = 0, gap_right = 0;			// The part cut out: gap_left <= x < gap_right
+static vector<uint8> menu_bar_columns;			// For each column: is there something in the menu bar?
+static const int MENU_BAR_PADDING = 12;
+static const int MENU_BAR_CORNER = 6;
+
+// If the menu bar is about to be redrawn, see where it's empty, and redraw all
+// of it in case the gap has moved
+static void coherence_find_gap(SDL_Rect &r)
+{
+	const int w = drv->mode.x;
+	const int height = (int16)ReadMacInt16(0xbaa);	// MBarHeight; 0 if a program hides the menu bar
+	if (r.y >= std::max(height, menu_bar_height))
+		return;
+	const int bottom = std::max(r.y + r.h, std::max(height, menu_bar_height));
+	r.x = r.y = 0;
+	r.w = w;
+	r.h = std::min(bottom, (int)drv->mode.y);
+
+	menu_bar_height = gap_left = gap_right = 0;
+	if (height < 12 || height > 64)
+		return;
+	if (menu_bar_columns.size() != (size_t)w)
+		menu_bar_columns.assign(w, 0);
+
+	// Leave out the line along the bottom. Columns under the cursor stay as they were.
+	const SDL_Rect cursor = coherence_cursor();
+	const uint32 white = 0xffffff00;
+	const uint8 *base = (const uint8 *)host_surface->pixels;
+	for (int x = 0; x < w; x++) {
+		if (cursor.y < height && x >= cursor.x && x < cursor.x + cursor.w)
+			continue;
+		bool used = false;
+		for (int y = 0; y < height - 1 && !used; y++)
+			used = (((const uint32 *)(base + y * host_surface->pitch))[x] & 0xffffff00) != white;
+		menu_bar_columns[x] = used;
+	}
+
+	// The widest empty stretch
+	int best = 0, best_x = 0;
+	for (int x = 0, start = 0; x <= w; x++)
+		if (x == w || menu_bar_columns[x]) {
+			if (x - start > best) {
+				best = x - start;
+				best_x = start;
+			}
+			start = x + 1;
+		}
+	// In steps of 8 pixels, so the edge doesn't jump about as the clock changes
+	const int left = (best_x + MENU_BAR_PADDING + 7) & ~7, right = (best_x + best - MENU_BAR_PADDING) & ~7;
+	if (right - left < 64)
+		return;
+	menu_bar_height = height;
+	gap_left = left;
+	gap_right = right;
+}
+
+// Is this pixel of the menu bar left in place? (The two cut ends have rounded corners.)
+static bool in_menu_bar(int x, int y)
+{
+	static const int inset[MENU_BAR_CORNER] = {6, 4, 2, 1, 1, 0};	// From the bottom up
+	if (y >= menu_bar_height)
+		return false;
+	const int up = menu_bar_height - 1 - y;
+	const int in = up < MENU_BAR_CORNER ? inset[up] : 0;
+	return x < gap_left - in || x >= gap_right + in;
+}
+
+// Cut the middle out of one row of the menu bar (d: the row's pixels in the texture, from x = 0)
+static void coherence_cut_menu_bar(uint32 *d, int y, const SDL_Rect &cursor)
+{
+	const int from = std::max(gap_left - 8, 0), to = std::min(gap_right + 8, (int)drv->mode.x);
+	const bool cursor_row = y >= cursor.y && y < cursor.y + cursor.h && y < menu_bar_height - 1;
+	for (int x = from; x < to; x++) {
+		if (in_menu_bar(x, y)) {
+			if (!in_menu_bar(x + 1, y) || !in_menu_bar(x - 1, y) || !in_menu_bar(x, y + 1))
+				d[x] = 0x000000ff;		// Black outline
+		} else if (!(cursor_row && x >= cursor.x && x < cursor.x + cursor.w && d[x] != 0xffffffff))
+			d[x] = 0;					// Still show the cursor, for when a menu is held open
+	}
+}
+
+// Copy part of the frame buffer to the texture, with the key color see-through.
+// A pixel is x, red, green, blue in memory; the texture takes x as its alpha.
+static void coherence_copy(uint8 *dst, int dst_pitch, const uint8 *src, int src_pitch, const SDL_Rect &r)
+{
+	const uint32 key = COHERENCE_KEY_RED << 8 | COHERENCE_KEY_GREEN << 16 | (uint32)COHERENCE_KEY_BLUE << 24;
+	const int w = drv->mode.x, h = drv->mode.y;
+	if (coherence_mask.size() != (size_t)w * h)
+		coherence_mask.assign((size_t)w * h, 1);
+
+	// Leave the mask as it was under the old Mac's cursor, so we still know what's there
+	const SDL_Rect cursor = coherence_cursor();
+
+	for (int y = r.y; y < r.y + r.h; y++) {
+		const uint32 *s = (const uint32 *)src;
+		uint32 *d = (uint32 *)dst;
+		uint8 *mask = &coherence_mask[(size_t)y * w + r.x];
+		for (int x = 0; x < r.w; x++)
+			d[x] = (s[x] & 0xffffff00) == key ? 0 : s[x] | 0xff;
+		if (y < menu_bar_height && r.x == 0 && r.w == w)
+			coherence_cut_menu_bar(d, y, cursor);
+		const bool cursor_row = y >= cursor.y && y < cursor.y + cursor.h;
+		for (int x = 0; x < r.w; x++)
+			if (!cursor_row || r.x + x < cursor.x || r.x + x >= cursor.x + cursor.w)
+				mask[x] = d[x] != 0;
+		src += src_pitch;
+		dst += dst_pitch;
+	}
+}
+
+static void coherence_set_state(int state)
+{
+	coherence_state = state;
+	coherence.since = SDL_GetTicks();
+}
+
+static void coherence_refresh(void)
+{
+	coherence_mask.clear();
+	menu_bar_columns.clear();
+	update_sdl_video(NULL, 0, 0, drv->mode.x, drv->mode.y);
+}
+
+static void coherence_click_through(bool through)
+{
+	coherence.through = through;
+	BeigeBoxSetClickThrough(through);
+	SDL_ShowCursor(through ? SDL_ENABLE : SDL_DISABLE);
+	if (through)
+		drv->mouse_moved(drv->mode.x - 1, drv->mode.y - 1);	// Tuck the old Mac's cursor into the corner
+}
+
+// Turn the normal window into the see-through one
+static void coherence_start_window(void)
+{
+	BeigeBoxSetCoherenceWindow(true);
+	SDL_SetWindowResizable(sdl_window, SDL_FALSE);
+	SDL_SetWindowBordered(sdl_window, SDL_FALSE);
+	SDL_SetWindowPosition(sdl_window, coherence.bounds.x, coherence.bounds.y);
+	SDL_SetWindowSize(sdl_window, coherence.bounds.w, coherence.bounds.h);
+	BeigeBoxSetCoherenceWindow(true);	// Again: SDL may have reset some of it
+	SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+	coherence.through = false;
+	coherence_set_state(COHERENCE_ON);
+	coherence_refresh();
+}
+
+// And back, at the size the old Mac has now
+static void coherence_end_window(void)
+{
+	coherence_set_state(COHERENCE_OFF);
+	coherence_wanted = false;
+	BeigeBoxSetClickThrough(false);
+	SDL_ShowCursor(SDL_DISABLE);
+	SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "0");
+	const float m = get_mag_rate();
+	SDL_SetWindowBordered(sdl_window, SDL_TRUE);
+	SDL_SetWindowResizable(sdl_window, SDL_TRUE);
+	SDL_SetWindowSize(sdl_window, m * drv->mode.x, m * drv->mode.y);
+	SDL_SetWindowPosition(sdl_window, coherence.old_x, coherence.old_y);
+	BeigeBoxSetCoherenceWindow(false);
+	coherence_refresh();
+}
+
+static bool coherence_enter(void)
+{
+	if (display_type != DISPLAY_WINDOW || is_fullscreen(sdl_window) || classic_mode)
+		return false;
+	SDL_Rect usable;
+	if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(sdl_window), &usable) != 0)
+		return false;
+	const VIDEO_MODE *best = NULL;
+	for (size_t i = 0; i < VideoModes.size(); i++) {
+		const VIDEO_MODE &c = VideoModes[i];
+		if (c.depth == VIDEO_DEPTH_32BIT && (int)c.x <= usable.w && (int)c.y <= usable.h &&
+			(best == NULL || c.x * c.y > best->x * best->y))
+			best = &c;
+	}
+	if (best == NULL)
+		return false;
+	if (mouse_grabbed)
+		drv->ungrab_mouse();
+	coherence.id = best->resolution_id;
+	coherence.bounds.x = usable.x + (usable.w - (int)best->x) / 2;
+	coherence.bounds.y = usable.y;
+	coherence.bounds.w = best->x;
+	coherence.bounds.h = best->y;
+	coherence.old_id = drv->mode.resolution_id;
+	coherence.old_depth = drv->mode.depth;
+	SDL_GetWindowPosition(sdl_window, &coherence.old_x, &coherence.old_y);
+	coherence_set_state(COHERENCE_ENTERING);
+	VideoRequestMode(coherence.id, (video_depth)VIDEO_DEPTH_32BIT, DESKTOP_KEY_COLOR);
+	return true;
+}
+
+// Called 60 times a second
+static void coherence_tick(void)
+{
+	if (drv == NULL || sdl_window == NULL)
+		return;
+	const bool switched = drv->mode.resolution_id == coherence.id && drv->mode.depth == VIDEO_DEPTH_32BIT;
+	const bool timeout = SDL_GetTicks() - coherence.since > 10000;	// The old Mac isn't responding
+
+	switch (coherence_state) {
+		case COHERENCE_OFF:
+			if (coherence_wanted && !coherence_enter()) {
+				coherence_wanted = false;
+				BeigeBoxBeep();
+			}
+			break;
+
+		case COHERENCE_ENTERING:
+			if (switched)
+				coherence_start_window();
+			else if (timeout || !coherence_wanted) {
+				VideoRequestMode(0, (video_depth)VIDEO_DEPTH_32BIT, DESKTOP_NORMAL);
+				coherence_end_window();
+			}
+			break;
+
+		case COHERENCE_ON: {
+			if (!switched) {
+				// Restarted, or changed in the Monitors control panel
+				VideoRequestMode(0, (video_depth)VIDEO_DEPTH_32BIT, DESKTOP_NORMAL);
+				coherence_end_window();
+				break;
+			}
+			if (!coherence_wanted) {
+				coherence_set_state(COHERENCE_LEAVING);
+				VideoRequestMode(coherence.old_id, coherence.old_depth, DESKTOP_NORMAL);
+				break;
+			}
+			BeigeBoxKeepSeeThrough();
+			if (SDL_GetTicks() - coherence.checked_at > 2000) {
+				// No desktop to be seen? The old Mac may have restarted, or its
+				// desktop pattern was changed. Hide the desktop again.
+				coherence.checked_at = SDL_GetTicks();
+				if (!coherence_mask.empty() && memchr(&coherence_mask[0], 0, coherence_mask.size()) == NULL)
+					VideoRequestMode(0, (video_depth)VIDEO_DEPTH_32BIT, DESKTOP_KEY_COLOR);
+			}
+			int x, y, wx, wy;
+			const bool pressed = SDL_GetGlobalMouseState(&x, &y) != 0;
+			// Let drags finish, and give the old Mac time to see where the button
+			// came up before its cursor is moved away
+			if (pressed)
+				coherence.pressed_at = SDL_GetTicks();
+			if (pressed || SDL_GetTicks() - coherence.pressed_at < 300 || coherence_mask.empty())
+				break;
+			SDL_GetWindowPosition(sdl_window, &wx, &wy);
+			x -= wx;
+			y -= wy;
+			const bool through = x < 0 || y < 0 || x >= (int)drv->mode.x || y >= (int)drv->mode.y ||
+				!coherence_mask[(size_t)y * drv->mode.x + x];
+			if (through != coherence.through)
+				coherence_click_through(through);
+			if (!through && (SDL_GetWindowFlags(sdl_window) & SDL_WINDOW_INPUT_FOCUS))
+				drv->mouse_moved(x, y);
+			break;
+		}
+
+		case COHERENCE_LEAVING:
+			if (timeout || (drv->mode.resolution_id == coherence.old_id && drv->mode.depth == coherence.old_depth))
+				coherence_end_window();
+			break;
+	}
+}
 #endif
 
 void VideoInterrupt(void)
@@ -1903,6 +2279,7 @@ void VideoInterrupt(void)
 
 #ifdef BEIGEBOX_RESIZE
 	check_window_resize();
+	coherence_tick();
 	VideoResizeTick();
 #endif
 

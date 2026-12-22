@@ -19,6 +19,7 @@
  */
 
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/CALayer.h>
 #include <CoreServices/CoreServices.h>
 #include <copyfile.h>
 #include <mach-o/dyld.h>
@@ -33,6 +34,7 @@
 
 static NSString *prefs_file = nil;
 static NSWindow *emulator_window = nil;
+static bool coherence_window = false;	// The window is the see-through one of Coherence mode
 
 
 /*
@@ -259,6 +261,7 @@ void BeigeBoxHandleDrop(const char *cpath)
 - (void)showLauncher:(id)sender;
 - (void)mountImage:(id)sender;
 - (void)openShared:(id)sender;
+- (void)toggleCoherence:(id)sender;
 @end
 
 @implementation BeigeBoxActions
@@ -321,6 +324,18 @@ void BeigeBoxHandleDrop(const char *cpath)
 		return;
 	}
 	[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:shared]];
+}
+
+- (void)toggleCoherence:(id)sender
+{
+	VideoToggleCoherence();
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item
+{
+	if (item.action == @selector(toggleCoherence:))
+		item.state = VideoCoherenceWanted() ? NSControlStateValueOn : NSControlStateValueOff;
+	return YES;
 }
 @end
 
@@ -416,6 +431,12 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Disks" action:nil keyEquivalent:@""];
 			top.submenu = disks;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)1, [main_menu numberOfItems])];
+
+			NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
+			add_item(view, @"Coherence", @selector(toggleCoherence:), @"");
+			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
+			top.submenu = view;
+			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];
 		}
 	}
 
@@ -493,11 +514,68 @@ static void watch_position(NSWindow *w)
 	move_observer = [[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidMoveNotification
 		object:w queue:nil usingBlock:^(NSNotification *note) {
 			NSWindow *win = (NSWindow *)note.object;
-			if (win == nil || (win.styleMask & NSWindowStyleMaskFullScreen) || !win.visible)
+			if (win == nil || coherence_window || (win.styleMask & NSWindowStyleMaskFullScreen) || !win.visible)
 				return;
 			NSPoint top_left = NSMakePoint(NSMinX(win.frame), NSMaxY(win.frame));
 			[[NSUserDefaults standardUserDefaults] setObject:NSStringFromPoint(top_left) forKey:position_key()];
 		}] retain];
+}
+
+static void add_titlebar_buttons(NSWindow *w);
+
+/*
+ *  Coherence mode
+ */
+
+// SDL makes its layers opaque, on a black background it puts back whenever the
+// view is redrawn, so this is also called for every frame
+static void set_view_opaque(NSView *v, bool opaque)
+{
+	CALayer *layer = v.layer;
+	if (layer.opaque != opaque)
+		layer.opaque = opaque;
+	const bool has_background = layer.backgroundColor != NULL && CGColorGetAlpha(layer.backgroundColor) > 0;
+	if (has_background != opaque)
+		layer.backgroundColor = opaque ? CGColorGetConstantColor(kCGColorBlack) : CGColorGetConstantColor(kCGColorClear);
+	for (NSView *s in v.subviews)
+		set_view_opaque(s, opaque);
+}
+
+void BeigeBoxKeepSeeThrough(void)
+{
+	set_view_opaque(emulator_window.contentView, false);
+}
+
+void BeigeBoxSetCoherenceWindow(bool on)
+{
+	@autoreleasepool {
+		NSWindow *w = emulator_window;
+		if (w == nil)
+			return;
+		coherence_window = on;
+		if (!(w.styleMask & NSWindowStyleMaskTitled)) {
+			// No title bar, and asking about its buttons is an error
+		} else if (on) {
+			// A window without a title bar can't have buttons in it
+			for (NSInteger i = (NSInteger)w.titlebarAccessoryViewControllers.count - 1; i >= 0; i--)
+				[w removeTitlebarAccessoryViewControllerAtIndex:i];
+		} else
+			add_titlebar_buttons(w);
+		w.opaque = !on;
+		w.backgroundColor = on ? [NSColor clearColor] : [NSColor windowBackgroundColor];
+		w.hasShadow = !on;
+		set_view_opaque(w.contentView, !on);
+	}
+}
+
+void BeigeBoxSetClickThrough(bool on)
+{
+	emulator_window.ignoresMouseEvents = on;
+}
+
+void BeigeBoxBeep(void)
+{
+	NSBeep();
 }
 
 void BeigeBoxWindowCreated(void *nswindow)
@@ -513,6 +591,13 @@ void BeigeBoxWindowCreated(void *nswindow)
 			watch_position(w);
 		}
 		emulator_window = w;
+		add_titlebar_buttons(w);
+	}
+}
+
+static void add_titlebar_buttons(NSWindow *w)
+{
+	@autoreleasepool {
 		for (NSTitlebarAccessoryViewController *c in w.titlebarAccessoryViewControllers)
 			if ([c.identifier isEqualToString:@"beigebox"])
 				return;

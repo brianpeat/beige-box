@@ -46,7 +46,7 @@ static uint32 p;
 static int slot_rom_size = 0;
 
 // Beige Box: Mac addresses of the screen resizing routines
-uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0;
+uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0;
 
 
 /*
@@ -366,6 +366,42 @@ bool InstallSlotROM(void)
 	Word(0x508f);						// done: addq.l #8,sp   drop displayState and depth
 	Word(0x4e75);						// rts
 
+	// Beige Box: Coherence mode paints the desktop in one color, which the host
+	// then shows as see-through
+	uint32 deskColor = p;				// RGBColor
+	Word(COHERENCE_KEY_RED * 0x101);
+	Word(COHERENCE_KEY_GREEN * 0x101);
+	Word(COHERENCE_KEY_BLUE * 0x101);
+	uint32 newDeskProc = p;				// returns d0 = PixPatHandle, made in the system heap
+	Word(0x2f38); Word(0x0118);			// move.l TheZone,-(sp)
+	Word(0x21f8); Word(0x02a6); Word(0x0118);	// move.l SysZone,TheZone
+	Word(0x42a7);						// clr.l -(sp)
+	Word(0xaa07);						// _NewPixPat
+	Word(0x245f);						// movea.l (sp)+,a2
+	Word(0x2f0a);						// move.l a2,-(sp)
+	Word(0x487a); Word(uint16(deskColor - p));	// pea deskColor(pc)
+	Word(0xaa0d);						// _MakeRGBPat
+	Word(0x21df); Word(0x0118);			// move.l (sp)+,TheZone
+	Word(0x200a);						// move.l a2,d0
+	Word(0x4e75);						// rts
+	uint32 copyDeskProc = p;			// a0 = PixPatHandle; returns d0 = a copy in the system heap
+	Word(0x2648);						// movea.l a0,a3
+	Word(0x2f38); Word(0x0118);			// move.l TheZone,-(sp)
+	Word(0x21f8); Word(0x02a6); Word(0x0118);	// move.l SysZone,TheZone
+	Word(0x42a7);						// clr.l -(sp)
+	Word(0xaa07);						// _NewPixPat
+	Word(0x245f);						// movea.l (sp)+,a2
+	Word(0x2f0b);						// move.l a3,-(sp)      source
+	Word(0x2f0a);						// move.l a2,-(sp)      destination
+	Word(0xaa09);						// _CopyPixPat
+	Word(0x21df); Word(0x0118);			// move.l (sp)+,TheZone
+	Word(0x200a);						// move.l a2,d0
+	Word(0x4e75);						// rts
+	uint32 setDeskProc = p;				// a0 = PixPatHandle
+	Word(0x2f08);						// move.l a0,-(sp)
+	Word(0xaa47);						// _SetDeskCPat (also repaints the desktop)
+	Word(0x4e75);						// rts
+
 	vidDrvrDir = p;						// Driver directory
 	Offs(0x02, videoDrvr);				// sMacOS68020
 	EndOfList();
@@ -499,6 +535,9 @@ bool InstallSlotROM(void)
 	memcpy(ROMBaseHost + ROMSize - slot_rom_size, srom, slot_rom_size);
 	SlotROMResizeFilter = ROMBaseMac + ROMSize - slot_rom_size + resizeFilter;
 	SlotROMResizeProc = ROMBaseMac + ROMSize - slot_rom_size + resizeProc;
+	SlotROMNewDeskProc = ROMBaseMac + ROMSize - slot_rom_size + newDeskProc;
+	SlotROMCopyDeskProc = ROMBaseMac + ROMSize - slot_rom_size + copyDeskProc;
+	SlotROMSetDeskProc = ROMBaseMac + ROMSize - slot_rom_size + setDeskProc;
 
 	// Calculate checksum
 	ChecksumSlotROM();

@@ -275,6 +275,19 @@ extern void VideoInterrupt(void);
 
 // Beige Box: resizing the old Mac's screen from the host (see video.cpp)
 extern void VideoRequestResolution(uint32 resolution_id);
+
+// Beige Box: Coherence mode. The old Mac's desktop is painted in this color
+// (a gray nothing else is likely to use), which the host shows as see-through.
+#define COHERENCE_KEY_RED 0x7f
+#define COHERENCE_KEY_GREEN 0x80
+#define COHERENCE_KEY_BLUE 0x81
+enum {
+	DESKTOP_KEEP,		// Leave the desktop as it is
+	DESKTOP_KEY_COLOR,	// Paint it in the key color
+	DESKTOP_NORMAL		// Bring back the old Mac's own desktop pattern
+};
+extern void VideoRequestMode(uint32 resolution_id, video_depth depth, int desktop);	// resolution_id 0 = no change
+extern void VideoGuestReset(void);
 extern void VideoResizeTick(void);
 struct M68kRegisters;
 extern void VideoGNEFilter(M68kRegisters *r);

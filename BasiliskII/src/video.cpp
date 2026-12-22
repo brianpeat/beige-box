@@ -992,16 +992,71 @@ static int resize_quiet_ticks = 0;				// VideoResizeTick() calls since our filte
 static int resize_calls = 0;					// Filter calls since the last tick
 static bool resize_busy = false;
 
+static const uint32 DeskCPat = 0xcd8;
+static int pending_depth = -1;					// Color depth to switch to (-1 = keep)
+static volatile int pending_desktop = DESKTOP_KEEP;
+static uint32 key_pattern = 0;					// What DeskCPat holds while our pattern is in use
+static uint32 normal_pattern = 0;				// Copy of the old Mac's own desktop pattern while ours is in use (PixPatHandle)
+
 void VideoRequestResolution(uint32 resolution_id)
 {
+	pending_depth = -1;
 	resize_pending_id = resolution_id;
+}
+
+// The same, with a color depth and a change of desktop (for Coherence mode)
+void VideoRequestMode(uint32 resolution_id, video_depth depth, int desktop)
+{
+	pending_depth = depth;
+	pending_desktop = desktop;
+	resize_pending_id = resolution_id;
+}
+
+// The old Mac restarted: everything we put in its memory is gone
+void VideoGuestReset(void)
+{
+	resize_pending_id = 0;
+	resize_installed = false;
+	pending_desktop = DESKTOP_KEEP;
+	key_pattern = normal_pattern = 0;
+}
+
+// Put the see-through or the normal desktop pattern in place (called at event time)
+static void change_desktop(M68kRegisters *r, int desktop)
+{
+	// _SetDeskCPat takes over the pattern it's given and disposes of the one
+	// before, so set aside a copy of the old Mac's own, and make ours every time
+	uint32 pattern = 0;
+	M68kRegisters q = *r;
+	if (desktop == DESKTOP_KEY_COLOR) {
+		if (normal_pattern && ReadMacInt32(DeskCPat) == key_pattern)
+			return;		// Still in place
+		q.a[0] = ReadMacInt32(DeskCPat);
+		if (q.a[0] == 0)
+			return;
+		Execute68k(SlotROMCopyDeskProc, &q);
+		normal_pattern = q.d[0];
+		q = *r;
+		Execute68k(SlotROMNewDeskProc, &q);
+		pattern = q.d[0];
+	} else if (desktop == DESKTOP_NORMAL) {
+		pattern = normal_pattern;
+		normal_pattern = 0;
+	}
+	if (pattern) {
+		q = *r;
+		q.a[0] = pattern;
+		Execute68k(SlotROMSetDeskProc, &q);
+		if (desktop == DESKTOP_KEY_COLOR)
+			key_pattern = ReadMacInt32(DeskCPat);
+	}
 }
 
 // Called 60 times a second: put our filter in place when there's a change to make
 void VideoResizeTick(void)
 {
 	resize_calls = 0;
-	if (resize_pending_id == 0 || SlotROMResizeFilter == 0)
+	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP) || SlotROMResizeFilter == 0)
 		return;
 	if (resize_installed && ++resize_quiet_ticks < 120)
 		return;
@@ -1025,12 +1080,25 @@ void VideoGNEFilter(M68kRegisters *r)
 		resize_next_filter = 0;
 	WriteMacInt32(r->a[7], resize_next_filter);
 
+	if (resize_busy || VideoMonitors.empty())
+		return;
+
+	// Change the desktop first: switching the size then redraws everything
+	int desktop = pending_desktop;
+	if (desktop != DESKTOP_KEEP) {
+		pending_desktop = DESKTOP_KEEP;
+		resize_busy = true;
+		change_desktop(r, desktop);
+		resize_busy = false;
+	}
+
 	uint32 id = resize_pending_id;
-	if (id == 0 || resize_busy || VideoMonitors.empty())
+	if (id == 0)
 		return;
 	resize_pending_id = 0;
 	monitor_desc *m = VideoMonitors[0];
-	if (id == m->get_current_mode().resolution_id)
+	uint16 apple_mode = pending_depth < 0 ? m->get_apple_mode() : m->depth_to_apple_mode((video_depth)pending_depth);
+	if (id == m->get_current_mode().resolution_id && apple_mode == m->get_apple_mode())
 		return;
 	uint32 gdh = ReadMacInt32(MainDevice);
 	if (gdh == 0)
@@ -1040,7 +1108,7 @@ void VideoGNEFilter(M68kRegisters *r)
 	M68kRegisters q = *r;	// Keep the running program's registers (A5 above all: QuickDraw needs it)
 	q.a[0] = gdh;
 	q.d[1] = id;
-	q.d[2] = m->get_apple_mode();
+	q.d[2] = apple_mode;
 	Execute68k(SlotROMResizeProc, &q);
 	resize_busy = false;
 	if ((int16)q.d[0] != 0)

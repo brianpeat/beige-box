@@ -25,6 +25,6 @@ extern bool InstallSlotROM(void);
 extern void ChecksumSlotROM(void);
 
 // Beige Box: Mac addresses of the screen resizing routines in the slot ROM
-extern uint32 SlotROMResizeFilter, SlotROMResizeProc;
+extern uint32 SlotROMResizeFilter, SlotROMResizeProc, SlotROMNewDeskProc, SlotROMCopyDeskProc, SlotROMSetDeskProc;
 
 #endif
