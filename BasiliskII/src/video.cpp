@@ -36,6 +36,7 @@
 #include "macos_util.h"
 #include "prefs.h"
 #include "scroll_wheel.h"
+#include "guest_drives.h"
 #include "slot_rom.h"
 #include "video.h"
 #include "video_defs.h"
@@ -1084,7 +1085,8 @@ void VideoResizeTick(void)
 {
 	resize_calls = 0;
 	ScrollTick();
-	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending() && !ScrollPending()) || SlotROMResizeFilter == 0)
+	GuestDriveOpenTick();
+	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending() && !ScrollPending() && !GuestDriveOpenPending()) || SlotROMResizeFilter == 0)
 		return;
 	if (resize_installed && ++resize_quiet_ticks < 120)
 		return;
@@ -1128,6 +1130,7 @@ void VideoGNEFilter(M68kRegisters *r)
 
 	resize_busy = true;
 	ScrollGNEFilter(r);
+	GuestDriveOpenFilter(r);
 	resize_busy = false;
 
 	uint32 id = resize_pending_id;

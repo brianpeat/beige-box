@@ -47,7 +47,7 @@ static int slot_rom_size = 0;
 
 // Beige Box: Mac addresses of the screen resizing routines
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
-uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0;
+uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0, SlotROMOpenDriveProc = 0, SlotROMFinderProc = 0;
 
 
 /*
@@ -470,6 +470,98 @@ bool InstallSlotROM(void)
 	Word(0xa873);						// _SetPort             (the one from before)
 	Word(0x4e75);						// rts
 
+	// Beige Box: bring the Finder to the front. a2 = cleared block with 0: process
+	// serial number, 8: ProcessInfoRec; returns d3 = OSErr
+	uint32 finderProc = p;
+	Word(0x558f);						// loop: subq.l #2,sp   OSErr result
+	Word(0x4852);						// pea (a2)
+	Word(0x3f3c); Word(0x0038);			// move.w #$38,-(sp)    GetNextProcess
+	Word(0xa88f);						// _OSDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x6638);						// bne.s done
+	Word(0x257c); Long(60); Word(8);	// move.l #60,8(a2)     processInfoLength
+	Word(0x42aa); Word(0x000c);			// clr.l 12(a2)         processName
+	Word(0x42aa); Word(0x0040);			// clr.l 64(a2)         processAppSpec
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x4852);						// pea (a2)
+	Word(0x486a); Word(0x0008);			// pea 8(a2)
+	Word(0x3f3c); Word(0x003a);			// move.w #$3a,-(sp)    GetProcessInformation
+	Word(0xa88f);						// _OSDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x66d0);						// bne.s loop
+	Word(0x0caa); Long(0x4d414353); Word(0x001c);	// cmpi.l #'MACS',28(a2)  processSignature
+	Word(0x66c6);						// bne.s loop
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x4852);						// pea (a2)
+	Word(0x3f3c); Word(0x003b);			// move.w #$3b,-(sp)    SetFrontProcess
+	Word(0xa88f);						// _OSDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x3600);						// done: move.w d0,d3
+	Word(0x4e75);						// rts
+
+	// Beige Box: open a volume in the Finder (see guest_drives.cpp). Called in the
+	// Finder. a2 = block with 0: FSSpec, 70: target, 78: event, 86: process serial
+	// number, 94: 'MACS', 102: reply (AEDescs are cleared); returns d3 = 0 if it worked
+	uint32 openDriveProc = p;
+	Word(0x7600);						// moveq #0,d3
+	Word(0x558f);						// subq.l #2,sp         OSErr result
+	Word(0x2f3c); Long(0x7369676e);		// move.l #'sign',-(sp)
+	Word(0x486a); Word(0x005e);			// pea 94(a2)
+	Word(0x4878); Word(0x0004);			// pea 4
+	Word(0x486a); Word(0x0046);			// pea 70(a2)
+	Word(0x303c); Word(0x0825);			// move.w #$0825,d0     AECreateDesc
+	Word(0xa816);						// _Pack8
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x8640);						// or.w d0,d3
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x2f3c); Long(0x61657674);		// move.l #'aevt',-(sp)
+	Word(0x2f3c); Long(0x6f646f63);		// move.l #'odoc',-(sp)
+	Word(0x486a); Word(0x0046);			// pea 70(a2)
+	Word(0x3f3c); Word(0xffff);			// move.w #-1,-(sp)     kAutoGenerateReturnID
+	Word(0x42a7);						// clr.l -(sp)          kAnyTransactionID
+	Word(0x486a); Word(0x004e);			// pea 78(a2)
+	Word(0x303c); Word(0x0b14);			// move.w #$0b14,d0     AECreateAppleEvent
+	Word(0xa816);						// _Pack8
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x8640);						// or.w d0,d3
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x486a); Word(0x004e);			// pea 78(a2)
+	Word(0x2f3c); Long(0x2d2d2d2d);		// move.l #'----',-(sp)
+	Word(0x2f3c); Long(0x66737320);		// move.l #'fss ',-(sp)
+	Word(0x4852);						// pea (a2)
+	Word(0x4878); Word(0x0046);			// pea 70
+	Word(0x303c); Word(0x0a0f);			// move.w #$0a0f,d0     AEPutParamPtr
+	Word(0xa816);						// _Pack8
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x8640);						// or.w d0,d3
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x486a); Word(0x004e);			// pea 78(a2)
+	Word(0x486a); Word(0x0066);			// pea 102(a2)
+	Word(0x2f3c); Long(0x00000021);		// move.l #$21,-(sp)    kAENoReply + kAECanInteract
+	Word(0x4267);						// clr.w -(sp)          kAENormalPriority
+	Word(0x2f3c); Long(0xffffffff);		// move.l #-1,-(sp)     kAEDefaultTimeout
+	Word(0x42a7);						// clr.l -(sp)
+	Word(0x42a7);						// clr.l -(sp)
+	Word(0x303c); Word(0x0d17);			// move.w #$0d17,d0     AESend
+	Word(0xa816);						// _Pack8
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x8640);						// or.w d0,d3
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x486a); Word(0x004e);			// pea 78(a2)
+	Word(0x303c); Word(0x0204);			// move.w #$0204,d0     AEDisposeDesc
+	Word(0xa816);						// _Pack8
+	Word(0x486a); Word(0x0046);			// pea 70(a2)           (same result word)
+	Word(0x303c); Word(0x0204);			// move.w #$0204,d0     AEDisposeDesc
+	Word(0xa816);						// _Pack8
+	Word(0x486a); Word(0x0056);			// pea 86(a2)
+	Word(0x3f3c); Word(0x0037);			// move.w #$37,-(sp)    GetCurrentProcess
+	Word(0xa88f);						// _OSDispatch
+	Word(0x486a); Word(0x0056);			// pea 86(a2)
+	Word(0x3f3c); Word(0x003b);			// move.w #$3b,-(sp)    SetFrontProcess
+	Word(0xa88f);						// _OSDispatch
+	Word(0x548f);						// addq.l #2,sp
+	Word(0x4e75);						// rts
+
 	vidDrvrDir = p;						// Driver directory
 	Offs(0x02, videoDrvr);				// sMacOS68020
 	EndOfList();
@@ -609,6 +701,8 @@ bool InstallSlotROM(void)
 	SlotROMAlertVolumeProc = ROMBaseMac + ROMSize - slot_rom_size + alertVolumeProc;
 	SlotROMTrackControl = ROMBaseMac + ROMSize - slot_rom_size + trackControl;
 	SlotROMGetMouse = ROMBaseMac + ROMSize - slot_rom_size + getMouse;
+	SlotROMOpenDriveProc = ROMBaseMac + ROMSize - slot_rom_size + openDriveProc;
+	SlotROMFinderProc = ROMBaseMac + ROMSize - slot_rom_size + finderProc;
 	SlotROMTestControlProc = ROMBaseMac + ROMSize - slot_rom_size + testControlProc;
 
 	// Calculate checksum

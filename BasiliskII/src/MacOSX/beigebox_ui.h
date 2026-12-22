@@ -20,6 +20,7 @@ extern void BeigeBoxSetCoherenceWindow(bool on);
 extern void BeigeBoxKeepSeeThrough(void);
 extern void BeigeBoxSetClickThrough(bool on);
 extern void BeigeBoxBeep(void);
+extern void BeigeBoxBringForward(void);		// Beige Box and its window, to type in
 
 // Show or remove the old Mac's drives on the host's desktop (see drive_icons.h)
 extern void BeigeBoxUpdateDriveIcons(bool show);

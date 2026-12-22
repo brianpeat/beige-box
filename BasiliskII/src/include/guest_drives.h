@@ -8,14 +8,17 @@
 #include <string>
 #include <vector>
 
+struct M68kRegisters;
+
 struct guest_drive {
 	std::string name;	// Volume name (MacRoman)
 	std::string path;	// Disk image, or the shared folder
 	bool shared;		// It's the shared folder
+	int16 volume;		// Volume reference number
 
 	bool operator==(const guest_drive &d) const
 	{
-		return name == d.name && path == d.path && shared == d.shared;
+		return name == d.name && path == d.path && shared == d.shared && volume == d.volume;
 	}
 };
 
@@ -40,6 +43,14 @@ extern void GuestDrivesClear(void);
 // goes up when the list changes.
 extern const std::vector<guest_drive> &GuestDrives(void);
 extern int GuestDrivesChanges(void);
+
+// Open a drive's window in the old Mac's Finder, and bring the Finder forward. It
+// happens the next time the Finder asks for an event (GuestDriveOpenFilter, called
+// by our GetNextEvent filter).
+extern void GuestDriveOpen(const guest_drive &drive);
+extern bool GuestDriveOpenPending(void);
+extern void GuestDriveOpenTick(void);			// 60 times a second
+extern void GuestDriveOpenFilter(const M68kRegisters *r);
 
 // The parts of the screen taken up by the icons and names of drives. The counter
 // goes up when these areas change or need to be redrawn.

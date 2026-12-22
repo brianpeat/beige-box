@@ -1,8 +1,9 @@
 /*
  *  drive_icons.mm - The old Mac's drives as icons on the host's desktop
  *
- *  Each icon is a small window just above the host's own desktop icons. Disks
- *  open in the disk browser, the shared folder opens in the Finder.
+ *  Each icon is a small window just above the host's own desktop icons. They open
+ *  in the old Mac's Finder, or from their menu on the host: disks in the disk
+ *  browser, the shared folder in the Finder.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -44,29 +45,30 @@ void DriveIconsSetEnabled(bool on)
  */
 
 @interface DriveIconView : NSView {
+	guest_drive _drive;
 	NSString *_name, *_path;
 	NSImage *_icon;
 	BOOL _shared, _selected, _dropping;
 	NSPoint _grabbed;		// Where in the window the mouse went down
 }
-- (instancetype)initWithName:(NSString *)name path:(NSString *)path shared:(BOOL)shared;
+- (instancetype)initWithDrive:(const guest_drive &)drive name:(NSString *)name path:(NSString *)path;
 - (NSString *)positionKey;
 @end
 
 @implementation DriveIconView
 
-- (instancetype)initWithName:(NSString *)name path:(NSString *)path shared:(BOOL)shared
+- (instancetype)initWithDrive:(const guest_drive &)drive name:(NSString *)name path:(NSString *)path
 {
 	self = [super initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
 	if (self) {
+		_drive = drive;
 		_name = [name copy];
 		_path = [path copy];
-		_shared = shared;
-		const OSType type = shared ? 'srvr' : 'hdsk';	// The system's file server and hard disk icons
+		_shared = drive.shared;
+		const OSType type = _shared ? 'srvr' : 'hdsk';	// The system's file server and hard disk icons
 		_icon = [[[NSWorkspace sharedWorkspace] iconForFileType:NSFileTypeForHFSTypeCode(type)] retain];
-		self.toolTip = shared ? @"Double-click to open the shared folder in the Finder"
-			: @"Double-click to browse this disk";
-		if (shared)
+		self.toolTip = @"Double-click to open in the old Mac";
+		if (_shared)
 			[self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
 		self.accessibilityElement = YES;
 		self.accessibilityRole = NSAccessibilityButtonRole;
@@ -130,6 +132,12 @@ void DriveIconsSetEnabled(bool on)
 
 - (void)open
 {
+	GuestDriveOpen(_drive);
+	BeigeBoxBringForward();
+}
+
+- (void)openOnHost
+{
 	if (_shared)
 		[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:_path]];
 	else
@@ -172,7 +180,9 @@ void DriveIconsSetEnabled(bool on)
 {
 	[self setSelected:YES];
 	NSMenu *menu = [[[NSMenu alloc] init] autorelease];
-	[menu addItemWithTitle:_shared ? @"Open Shared Folder" : @"Browse Disk" action:@selector(open) keyEquivalent:@""].target = self;
+	[menu addItemWithTitle:@"Open in the Old Mac" action:@selector(open) keyEquivalent:@""].target = self;
+	[menu addItem:[NSMenuItem separatorItem]];
+	[menu addItemWithTitle:_shared ? @"Open Shared Folder in Finder" : @"Browse Disk" action:@selector(openOnHost) keyEquivalent:@""].target = self;
 	if (!_shared)
 		[menu addItemWithTitle:@"Show Disk Image in Finder" action:@selector(showInFinder) keyEquivalent:@""].target = self;
 	[menu addItem:[NSMenuItem separatorItem]];
@@ -240,7 +250,7 @@ void DriveIconsSetEnabled(bool on)
  */
 
 struct shown_icon {
-	std::string name, path;
+	guest_drive drive;
 	DriveIconPanel *panel;
 };
 static std::vector<shown_icon> shown;
@@ -290,7 +300,7 @@ static DriveIconPanel *new_icon(const guest_drive &d, NSScreen *screen)
 	NSString *name = [[[NSString alloc] initWithBytes:d.name.data() length:d.name.size()
 											 encoding:NSMacOSRomanStringEncoding] autorelease];
 	NSString *path = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:d.path.data() length:d.path.size()];
-	DriveIconView *view = [[[DriveIconView alloc] initWithName:name path:path shared:d.shared] autorelease];
+	DriveIconView *view = [[[DriveIconView alloc] initWithDrive:d name:name path:path] autorelease];
 	DriveIconPanel *p = [[DriveIconPanel alloc]
 		initWithContentRect:view.frame
 				  styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
@@ -323,7 +333,7 @@ void DriveIconsUpdate(void *nswindow)
 		for (size_t i = 0; i < shown.size(); i++) {
 			bool found = false;
 			for (size_t j = 0; j < drives.size(); j++)
-				found = found || (drives[j].path == shown[i].path && drives[j].name == shown[i].name);
+				found = found || (drives[j] == shown[i].drive);
 			if (found)
 				keep.push_back(shown[i]);
 			else
@@ -335,9 +345,9 @@ void DriveIconsUpdate(void *nswindow)
 		for (size_t j = 0; j < drives.size(); j++) {
 			bool found = false;
 			for (size_t i = 0; i < shown.size(); i++)
-				found = found || (drives[j].path == shown[i].path && drives[j].name == shown[i].name);
+				found = found || (drives[j] == shown[i].drive);
 			if (!found) {
-				const shown_icon icon = {drives[j].name, drives[j].path, new_icon(drives[j], screen)};
+				const shown_icon icon = {drives[j], new_icon(drives[j], screen)};
 				shown.push_back(icon);
 			}
 		}

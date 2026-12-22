@@ -21,6 +21,7 @@
  */
 
 #include <algorithm>
+#include <mutex>
 
 #include "sysdeps.h"
 #include "cpu_emulation.h"
@@ -29,6 +30,7 @@
 #include "extfs.h"
 #include "extfs_defs.h"
 #include "disk.h"
+#include "slot_rom.h"
 #include "guest_drives.h"
 
 using std::string;
@@ -79,6 +81,7 @@ static void find_drives(void)
 		guest_drive d;
 		const int number = (int16)ReadMacInt16(vcb + vcbDrvNum);	// 0 = ejected
 		d.shared = number && ExtFSIsVolume(vcb);
+		d.volume = (int16)ReadMacInt16(vcb + vcbVRefNum);
 		if (d.shared) {
 			const char *root = ExtFSRootPath();
 			d.path = root ? root : "";
@@ -302,6 +305,103 @@ static void find_icons(const guest_screen &s, bool search)
 		}
 		icon_changes++;
 	}
+}
+
+
+/*
+ *  Opening a drive in the old Mac's Finder, with an Apple Event ("open documents")
+ *
+ *  The Finder sends it to itself: programs that don't know about Apple Events
+ *  can't send any, and one of those may be in front. That one only brings the
+ *  Finder forward, which otherwise might not get a turn.
+ */
+
+static const uint32 CurApName = 0x910;
+static const uint32 FinderName = 0x2e0;
+static const int OPEN_TIMEOUT = 5 * 60;			// Ticks to wait for the Finder
+
+static std::mutex open_lock;
+static guest_drive open_drive;					// The one to open
+static int open_ticks = 0;						// Time left (0 = nothing to open)
+static bool finder_called = false;				// We've brought the Finder forward for it
+
+void GuestDriveOpen(const guest_drive &drive)
+{
+	std::lock_guard<std::mutex> lock(open_lock);
+	open_drive = drive;
+	open_ticks = OPEN_TIMEOUT;
+	finder_called = false;
+}
+
+bool GuestDriveOpenPending(void)
+{
+	std::lock_guard<std::mutex> lock(open_lock);
+	return open_ticks > 0;
+}
+
+void GuestDriveOpenTick(void)
+{
+	std::lock_guard<std::mutex> lock(open_lock);
+	if (open_ticks > 0)
+		open_ticks--;
+}
+
+static bool same_name(uint32 a, uint32 b)		// Pascal strings
+{
+	const int length = ReadMacInt8(a);
+	for (int i = 0; i <= length; i++)
+		if (ReadMacInt8(a + i) != ReadMacInt8(b + i))
+			return false;
+	return length > 0;
+}
+
+void GuestDriveOpenFilter(const M68kRegisters *r)
+{
+	if (!GuestDriveOpenPending())
+		return;
+	const bool in_finder = same_name(FinderName, CurApName);
+	guest_drive d;
+	{
+		std::lock_guard<std::mutex> lock(open_lock);
+		d = open_drive;
+		if (in_finder)
+			open_ticks = 0;
+		else if (finder_called)
+			return;
+		finder_called = true;
+	}
+
+	// Room for what SlotROMFinderProc and SlotROMOpenDriveProc need (see there)
+	M68kRegisters q;
+	q.d[0] = 110;
+	Execute68kTrap(0xa31e, &q);					// NewPtrClear()
+	const uint32 block = q.a[0];
+	if (block == 0)
+		return;
+	if (!in_finder) {
+		q = *r;
+		q.a[2] = block;
+		Execute68k(SlotROMFinderProc, &q);
+		q.a[0] = block;
+		Execute68kTrap(0xa01f, &q);				// DisposePtr()
+		return;
+	}
+	WriteMacInt16(block, d.volume);				// FSSpec of the volume: vRefNum, parID, name
+	WriteMacInt32(block + 2, 1);				// fsRtParID
+	const int length = std::min((int)d.name.size(), 27);
+	WriteMacInt8(block + 6, length);
+	for (int i = 0; i < length; i++)
+		WriteMacInt8(block + 7 + i, d.name[i]);
+	WriteMacInt32(block + 94, 0x4d414353);		// 'MACS', the Finder
+
+	q = *r;
+	q.a[2] = block;
+	Execute68k(SlotROMOpenDriveProc, &q);
+	if ((int16)q.d[3] != 0)
+		printf("Beige Box: the old Mac's Finder could not open a drive (%04x)\n", q.d[3] & 0xffff);
+
+	q.a[0] = block;
+	Execute68kTrap(0xa01f, &q);					// DisposePtr()
 }
 
 

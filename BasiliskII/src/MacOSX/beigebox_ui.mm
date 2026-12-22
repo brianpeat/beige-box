@@ -629,6 +629,12 @@ void BeigeBoxUpdateDriveIcons(bool show)
 		DriveIconsRemove();
 }
 
+void BeigeBoxBringForward(void)
+{
+	[NSApp activateIgnoringOtherApps:YES];
+	[emulator_window makeKeyAndOrderFront:nil];
+}
+
 void BeigeBoxBeep(void)
 {
 	NSBeep();

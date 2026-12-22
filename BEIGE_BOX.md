@@ -261,9 +261,10 @@ normal window, at the size and place it had.
 - The old Mac's windows and menus cast soft shadows, like your Mac's own.
 - For a look closer to today's macOS, see [A modern look](#a-modern-look-optional).
 - The old Mac's drives get icons on your desktop, in the bottom left corner until
-  you drag them elsewhere. Double-click a disk to look through it in the disk
-  browser (a read-only copy, because the old Mac is using it), or the shared folder
-  to open it in the Finder. Files dropped on the shared folder's icon are copied
+  you drag them elsewhere. Double-click one to open its window in the old Mac.
+  Right-click a disk to look through it in the disk browser (a read-only copy,
+  because the old Mac is using it), or the shared folder to open it in your Mac's
+  Finder. Files dropped on the shared folder's icon are copied
   into it. To use the old Mac's own drive icons instead, turn off **View > Drive
   Icons on the Desktop in Coherence**, or right-click an icon.
 - The old Mac's other desktop icons (the Trash, CD-ROMs, files) stay its own, and
