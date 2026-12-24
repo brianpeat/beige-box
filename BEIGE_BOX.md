@@ -131,6 +131,9 @@ sh BeigeBox/release_app.sh <libraries folder> <output folder>
 
 The first script lists the archives it needs and checks them.
 
+The icon is in `BeigeBox/Icon`. After changing its drawings, run `BeigeBox/Icon/make_icon.sh`
+(needs Xcode 26 or later).
+
 ## Using it
 
 Open `Beige Box.app`. It opens the **launcher**: a window with an icon for each

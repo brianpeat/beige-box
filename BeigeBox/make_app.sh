@@ -28,7 +28,7 @@ cp "$BIN" "$APP/Contents/MacOS/BasiliskII"
 clang -Os -Wall $CFLAGS_ARCH -o "$APP/Contents/MacOS/beigebox" "$ROOT/BeigeBox/Starter/main.c" -framework CoreFoundation
 cp "$ROOT/BeigeBox/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/BeigeBox/prefs.template" "$APP/Contents/Resources/prefs.template"
-cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$APP/Contents/Resources/BasiliskII.icns"
+cp "$ROOT/BeigeBox/Icon/Assets.car" "$ROOT/BeigeBox/Icon/AppIcon.icns" "$APP/Contents/Resources/"
 # LIBS=<folder from release_libs.sh>: carry the libraries, so the app doesn't need Homebrew's
 if [ -n "$LIBS" ]; then
   mkdir -p "$APP/Contents/Frameworks"
@@ -43,7 +43,7 @@ swift_build "$SET/Contents/MacOS/Beige Box Launcher" "$ROOT"/BeigeBox/Launcher/*
 clang++ -std=c++17 -O2 $CFLAGS_ARCH -o "$SET/Contents/Resources/beigebox-image" "$ROOT/BeigeBox/ImageTool/main.cpp"
 swift_build "$APP/Contents/MacOS/beigebox-proxy" "$ROOT/BeigeBox/Proxy/main.swift"
 cp "$ROOT/BeigeBox/Launcher/Info.plist" "$SET/Contents/Info.plist"
-cp "$ROOT/BasiliskII/src/MacOSX/BasiliskII.icns" "$SET/Contents/Resources/BasiliskII.icns"
+cp "$ROOT/BeigeBox/Icon/Assets.car" "$ROOT/BeigeBox/Icon/AppIcon.icns" "$SET/Contents/Resources/"
 # hfsutils (GPL, Robert Leslie) lets the disk browser read and write HFS images
 HFSU="${HFSUTILS:-$(brew --prefix hfsutils 2>/dev/null)}"
 if [ -x "$HFSU/bin/hmount" ]; then
