@@ -31,6 +31,7 @@
 #include "rsrc_patches.h"
 #include "modern_look.h"
 #include "sticky_menus.h"
+#include "slot_rom.h"
 
 #if ENABLE_MON
 #include "mon.h"
@@ -193,6 +194,24 @@ void CheckLoad(uint32 type, int16 id, uint8 *p, uint32 size)
 			*p16++ = htons((ROMBaseMac + 0x33610) >> 16);
 			*p16 = htons((ROMBaseMac + 0x33610) & 0xffff);
 			FlushCodeCache(p + base, 4);
+			D(bug("  patch 1 applied\n"));
+		}
+
+	} else if (type == FOURCC('p','t','c','h') && id == 27) {
+		D(bug(" ptch 27 found\n"));
+
+		// The Script Manager makes the icons of the Keyboard menu in the heap of the
+		// program that's running, when that has its own keyboard layout (EZVision), but
+		// keeps them when the program has quit. The next time it disposes of whatever is
+		// at their place, so programs crash. Make them in the system heap (7.6.1)
+		static const uint8 dat[] = {0x48, 0x6a, 0x00, 0x06, 0x30, 0x3c, 0x02, 0x07, 0xab, 0xc9, 0x30, 0x1f};
+		base = find_rsrc_data(p, size, dat, sizeof(dat));
+		if (base && SlotROMSystemIconSuiteProc) {
+			p16 = (uint16 *)(p + base + 4);
+			*p16++ = htons(M68K_JSR);
+			*p16++ = htons(SlotROMSystemIconSuiteProc >> 16);
+			*p16 = htons(SlotROMSystemIconSuiteProc & 0xffff);
+			FlushCodeCache(p + base + 4, 6);
 			D(bug("  patch 1 applied\n"));
 		}
 

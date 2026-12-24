@@ -38,8 +38,11 @@
 #include "modern_look.h"
 #include "sticky_menus.h"
 #include "host_printing.h"
+#include "host_menus.h"
+#include "../Unix/midi_monitor.h"
 
 static NSString *prefs_file = nil;
+static NSMenuItem *settings_item = nil;
 static NSWindow *emulator_window = nil;
 static bool coherence_window = false;	// The window is the see-through one of Coherence mode
 
@@ -377,6 +380,207 @@ void BeigeBoxLookTick(bool coherence)
 
 
 /*
+ *  The old program's menus in the host's menu bar, in Coherence (see host_menus.cpp)
+ *
+ *  Our own menus move into the application menu meanwhile.
+ */
+
+static bool host_menus_wanted(void)
+{
+	return [[NSUserDefaults standardUserDefaults] boolForKey:@"HostMenus"];
+}
+
+static NSString *from_mac_roman(const std::string &s)
+{
+	NSString *t = [[[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSMacOSRomanStringEncoding] autorelease];
+	return t ?: @"";
+}
+
+@interface GuestMenu : NSMenu
+@property int guestID;
+@end
+@implementation GuestMenu
+@end
+
+@interface GuestMenus : NSObject <NSMenuDelegate>
+- (void)choose:(NSMenuItem *)sender;
+@end
+
+static GuestMenus *guest_menus = nil;
+static int guest_menus_open = 0;
+
+@implementation GuestMenus
+// The items are made when a menu opens
+- (void)menuNeedsUpdate:(NSMenu *)menu
+{
+	const int guest_id = ((GuestMenu *)menu).guestID;
+	[menu removeAllItems];
+	const host_menu *m = HostMenuWithID(guest_id);
+	if (m == NULL)
+		return;
+	bool drawn = m->custom;			// By the program, with nothing to copy
+	for (const host_menu_item &i : m->items)
+		if (!i.separator && i.text.find_first_not_of(' ') != std::string::npos)
+			drawn = false;
+	if (drawn) {
+		[menu addItemWithTitle:@"This menu only works in the old menu bar" action:nil keyEquivalent:@""].enabled = NO;
+		return;
+	}
+	int number = 0;
+	for (const host_menu_item &i : m->items) {
+		number++;
+		if (i.separator) {
+			[menu addItem:[NSMenuItem separatorItem]];
+			continue;
+		}
+		NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:from_mac_roman(i.text) action:@selector(choose:) keyEquivalent:@""] autorelease];
+		item.target = self;
+		item.tag = number;
+		item.enabled = i.enabled;
+		if (i.key) {
+			// Only while the menu is open; otherwise the old Mac gets the keys
+			item.keyEquivalent = [from_mac_roman(std::string(1, i.key)) lowercaseString];
+			item.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+		}
+		if (i.mark)
+			item.state = NSControlStateValueOn;
+		if (i.submenu) {
+			GuestMenu *sub = [[[GuestMenu alloc] initWithTitle:item.title] autorelease];
+			sub.guestID = i.submenu;
+			sub.autoenablesItems = NO;
+			sub.delegate = self;
+			item.submenu = sub;
+		}
+		[menu addItem:item];
+	}
+}
+
+- (BOOL)menuHasKeyEquivalent:(NSMenu *)menu forEvent:(NSEvent *)event target:(id *)target action:(SEL *)action
+{
+	return NO;
+}
+
+- (void)menuWillOpen:(NSMenu *)menu
+{
+	guest_menus_open++;
+}
+
+- (void)menuDidClose:(NSMenu *)menu
+{
+	guest_menus_open--;
+	for (NSMenuItem *i in menu.itemArray)
+		i.keyEquivalent = @"";
+}
+
+- (void)choose:(NSMenuItem *)sender
+{
+	HostMenusChoose(((GuestMenu *)sender.menu).guestID, (int)sender.tag);
+}
+@end
+
+static bool guest_menus_shown = false;
+static NSMutableArray<NSMenuItem *> *own_menus = nil;		// Moved into the application menu
+static NSMenuItem *own_separator = nil;
+
+static void show_guest_menus(bool on)
+{
+	NSMenu *bar = [NSApp mainMenu], *app = [bar itemAtIndex:0].submenu;
+	if (guest_menus == nil)
+		guest_menus = [[GuestMenus alloc] init];
+	if (on != guest_menus_shown) {
+		if (on) {
+			own_menus = [[NSMutableArray alloc] init];
+			own_separator = [[NSMenuItem separatorItem] retain];
+			NSInteger at = settings_item ? [app indexOfItem:settings_item] + 1 : 1;
+			[app insertItem:own_separator atIndex:at++];
+			while (bar.numberOfItems > 1) {
+				NSMenuItem *i = [bar itemAtIndex:1];
+				[own_menus addObject:i];
+				[bar removeItemAtIndex:1];
+				[app insertItem:i atIndex:at++];
+			}
+		} else {
+			while (bar.numberOfItems > 1)
+				[bar removeItemAtIndex:1];
+			[app removeItem:own_separator];
+			for (NSMenuItem *i in own_menus) {
+				[app removeItem:i];
+				[bar addItem:i];
+			}
+			[own_menus release];
+			own_menus = nil;
+			[own_separator release];
+			own_separator = nil;
+		}
+		guest_menus_shown = on;
+	}
+	if (!on)
+		return;
+
+	// Keep the menus that are the same, so that the menu bar doesn't flicker
+	NSInteger at = 1;
+	for (const host_menu &m : HostMenus()) {
+		NSString *title = m.title == "\x14" ? @"\uF8FF" : from_mac_roman(m.title);
+		if (title.length == 0)
+			continue;
+		NSMenuItem *top = at < bar.numberOfItems ? [bar itemAtIndex:at] : nil;
+		if (top == nil) {
+			top = [[[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""] autorelease];
+			GuestMenu *menu = [[[GuestMenu alloc] initWithTitle:@""] autorelease];
+			menu.autoenablesItems = NO;
+			menu.delegate = guest_menus;
+			top.submenu = menu;
+			[bar addItem:top];
+		}
+		GuestMenu *menu = (GuestMenu *)top.submenu;
+		menu.guestID = m.id;
+		if (![menu.title isEqualToString:title])
+			menu.title = top.title = title;
+		top.enabled = m.enabled;
+		at++;
+	}
+	while (bar.numberOfItems > at)
+		[bar removeItemAtIndex:at];
+}
+
+bool BeigeBoxMenusShown(void)
+{
+	return guest_menus_shown;
+}
+
+// Called 60 times a second
+void BeigeBoxMenusTick(bool coherence)
+{
+	@autoreleasepool {
+		const bool on = coherence && host_menus_wanted();
+		HostMenusSet(on);
+		static int seen = 0;
+		if (seen != HostMenusChanges() && guest_menus_open <= 0) {
+			seen = HostMenusChanges();
+			show_guest_menus(on && !HostMenus().empty());
+		}
+		if (on && [NSApp isActive]) {
+			// The mouse is on its way to the menu bar: bring the menus up to date
+			static bool was_near = false;
+			static NSTimeInterval refreshed = 0;
+			const NSPoint p = [NSEvent mouseLocation];
+			bool near_bar = false;
+			for (NSScreen *s in [NSScreen screens])
+				if (NSPointInRect(p, NSInsetRect(s.frame, 0, -1)) && p.y > NSMaxY(s.frame) - 60)
+					near_bar = true;
+			const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+			if (near_bar && (!was_near || now - refreshed > 0.7)) {
+				refreshed = now;
+				HostMenusRefresh();
+			}
+			was_near = near_bar;
+		}
+		HostMenusTick();
+	}
+}
+
+
+/*
  *  Menu and button actions
  */
 
@@ -389,6 +593,8 @@ void BeigeBoxLookTick(bool coherence)
 - (void)toggleDriveIcons:(id)sender;
 - (void)chooseLook:(NSMenuItem *)sender;
 - (void)toggleMenusStayOpen:(id)sender;
+- (void)toggleHostMenus:(id)sender;
+- (void)panic:(id)sender;
 @end
 
 @implementation BeigeBoxActions
@@ -468,13 +674,27 @@ void BeigeBoxLookTick(bool coherence)
 	[[NSUserDefaults standardUserDefaults] setInteger:sender.tag forKey:@"WindowLook"];
 }
 
+- (void)toggleHostMenus:(id)sender
+{
+	[[NSUserDefaults standardUserDefaults] setBool:!host_menus_wanted() forKey:@"HostMenus"];
+}
+
 - (void)toggleMenusStayOpen:(id)sender
 {
 	[[NSUserDefaults standardUserDefaults] setBool:!menus_stay_open() forKey:@"MenusStayOpen"];
 }
 
+- (void)panic:(id)sender
+{
+	MIDIPanic();
+}
+
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+	if (item.action == @selector(panic:))
+		return MIDISeen();
+	if (item.action == @selector(toggleHostMenus:))
+		item.state = host_menus_wanted() ? NSControlStateValueOn : NSControlStateValueOff;
 	if (item.action == @selector(toggleMenusStayOpen:))
 		item.state = menus_stay_open() ? NSControlStateValueOn : NSControlStateValueOff;
 	if (item.action == @selector(chooseLook:))
@@ -520,7 +740,6 @@ void BeigeBoxBrowseDisk(const char *path)
 	}];
 }
 
-static NSMenuItem *settings_item = nil;
 
 
 /*
@@ -659,6 +878,7 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
 			add_item(view, @"Coherence", @selector(toggleCoherence:), @"");
 			add_item(view, @"Drive Icons on the Desktop in Coherence", @selector(toggleDriveIcons:), @"");
+			add_item(view, @"Old Menus in the Mac Menu Bar in Coherence", @selector(toggleHostMenus:), @"");
 			[view addItem:[NSMenuItem separatorItem]];
 			NSMenu *look = [[NSMenu alloc] initWithTitle:@"OS X Windows"];
 			add_item(look, @"Off", @selector(chooseLook:), @"").tag = LOOK_OFF;
@@ -668,6 +888,8 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			look_item.submenu = look;
 			[view addItem:look_item];
 			add_item(view, @"Menus Stay Open After a Click", @selector(toggleMenusStayOpen:), @"");
+			[view addItem:[NSMenuItem separatorItem]];
+			add_item(view, @"MIDI Panic (Stop All Notes)", @selector(panic:), @"");
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];
@@ -705,6 +927,153 @@ static NSButton *titlebar_button(NSString *symbol, NSString *tip, SEL action)
 	[b.widthAnchor constraintEqualToConstant:26].active = YES;
 	[b.heightAnchor constraintEqualToConstant:22].active = YES;
 	return b;
+}
+
+/*
+ *  MIDI: a light for each direction and a button that stops all notes. They show
+ *  up when the old Mac first uses MIDI, in the title bar, or in the menu bar in
+ *  Coherence mode (where there is no title bar).
+ */
+
+static bool midi_lit[2] = {false, false};		// Out, in
+
+static void draw_midi_light(NSString *label, NSColor *text, bool lit, NSColor *color, CGFloat x, CGFloat height)
+{
+	NSDictionary *a = @{NSFontAttributeName: [NSFont systemFontOfSize:9 weight:NSFontWeightMedium],
+		NSForegroundColorAttributeName: text};
+	const NSSize size = [label sizeWithAttributes:a];
+	[label drawAtPoint:NSMakePoint(x, (height - size.height) / 2) withAttributes:a];
+	const NSRect r = NSMakeRect(x + size.width + 3, (height - 7) / 2, 7, 7);
+	NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:r];
+	[(lit ? color : [text colorWithAlphaComponent:0.25]) setFill];
+	[dot fill];
+}
+
+static const CGFloat MIDI_LIGHTS_WIDTH = 60;
+
+static void draw_midi_lights(NSColor *text, CGFloat height)
+{
+	draw_midi_light(@"IN", text, midi_lit[1], [NSColor systemGreenColor], 2, height);
+	draw_midi_light(@"OUT", text, midi_lit[0], [NSColor systemOrangeColor], 27, height);
+}
+
+@interface MIDILights : NSView
+@end
+
+@implementation MIDILights
+- (NSSize)intrinsicContentSize
+{
+	return NSMakeSize(MIDI_LIGHTS_WIDTH, 22);
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+	draw_midi_lights([NSColor secondaryLabelColor], self.bounds.size.height);
+}
+
+- (BOOL)mouseDownCanMoveWindow
+{
+	return YES;
+}
+
+- (BOOL)isAccessibilityElement
+{
+	return YES;
+}
+
+- (NSString *)accessibilityLabel
+{
+	return @"MIDI activity";
+}
+@end
+
+static MIDILights *midi_lights = nil;		// In the title bar
+static NSStatusItem *midi_status = nil;		// In the menu bar
+static bool midi_buttons_shown = false;
+
+static NSArray<NSView *> *midi_buttons(void)
+{
+	[midi_lights release];
+	midi_lights = [[MIDILights alloc] initWithFrame:NSMakeRect(0, 0, MIDI_LIGHTS_WIDTH, 22)];
+	midi_lights.toolTip = @"MIDI coming into and going out of the old Mac";
+	[midi_lights setAccessibilityRole:NSAccessibilityImageRole];
+	NSButton *b = [NSButton buttonWithTitle:@"Panic" target:actions action:@selector(panic:)];
+	b.controlSize = NSControlSizeSmall;
+	b.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
+	b.toolTip = @"Stop all MIDI notes, even if the old Mac has crashed";
+	b.refusesFirstResponder = YES;		// Or the space bar would press it
+	return @[midi_lights, b];
+}
+
+static NSImage *midi_status_image(void)
+{
+	NSImage *stop = [NSImage imageWithSystemSymbolName:@"stop.circle" accessibilityDescription:nil];
+	return [NSImage imageWithSize:NSMakeSize(MIDI_LIGHTS_WIDTH + 18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
+		NSColor *text = [NSColor labelColor];
+		draw_midi_lights(text, r.size.height);
+		const NSRect at = NSMakeRect(MIDI_LIGHTS_WIDTH + 2, 2, 14, 14);
+		[stop drawInRect:at];
+		[text set];
+		NSRectFillUsingOperation(at, NSCompositingOperationSourceIn);
+		return YES;
+	}];
+}
+
+static void show_midi_status(bool on)
+{
+	if (on == (midi_status != nil))
+		return;
+	if (on) {
+		midi_status = [[[NSStatusBar systemStatusBar] statusItemWithLength:MIDI_LIGHTS_WIDTH + 26] retain];
+		midi_status.button.target = actions;
+		midi_status.button.action = @selector(panic:);
+		midi_status.button.toolTip = @"MIDI Panic: click to stop all MIDI notes, even if the old Mac has crashed";
+		midi_status.button.image = midi_status_image();
+		[midi_status.button setAccessibilityLabel:@"MIDI Panic"];
+	} else {
+		[[NSStatusBar systemStatusBar] removeStatusItem:midi_status];
+		[midi_status release];
+		midi_status = nil;
+	}
+}
+
+static void add_titlebar_buttons(NSWindow *w);
+static void remove_titlebar_buttons(NSWindow *w);
+
+// Called 60 times a second
+void BeigeBoxMIDITick(bool coherence)
+{
+	if (!MIDISeen())
+		return;
+	@autoreleasepool {
+		static unsigned count[2] = {0, 0};
+		static NSTimeInterval changed[2] = {0, 0};
+		const NSTimeInterval t = [NSProcessInfo processInfo].systemUptime;
+		const unsigned now[2] = {MIDICountOut(), MIDICountIn()};
+		bool redraw = false;
+		for (int i = 0; i < 2; i++) {
+			if (now[i] != count[i]) {
+				count[i] = now[i];
+				changed[i] = t;
+			}
+			const bool lit = t - changed[i] < 0.12;
+			redraw |= lit != midi_lit[i];
+			midi_lit[i] = lit;
+		}
+		if (!midi_buttons_shown) {
+			midi_buttons_shown = true;
+			if (emulator_window && !coherence_window && (emulator_window.styleMask & NSWindowStyleMaskTitled)) {
+				remove_titlebar_buttons(emulator_window);
+				add_titlebar_buttons(emulator_window);
+			}
+		}
+		show_midi_status(coherence);
+		if (redraw) {
+			midi_lights.needsDisplay = YES;
+			if (midi_status)
+				midi_status.button.image = midi_status_image();
+		}
+	}
 }
 
 /*
@@ -760,8 +1129,6 @@ static void watch_position(NSWindow *w)
 		}] retain];
 }
 
-static void add_titlebar_buttons(NSWindow *w);
-
 /*
  *  Coherence mode
  */
@@ -798,8 +1165,7 @@ void BeigeBoxSetCoherenceWindow(bool on)
 			// No title bar, and asking about its buttons is an error
 		} else if (on) {
 			// A window without a title bar can't have buttons in it
-			for (NSInteger i = (NSInteger)w.titlebarAccessoryViewControllers.count - 1; i >= 0; i--)
-				[w removeTitlebarAccessoryViewControllerAtIndex:i];
+			remove_titlebar_buttons(w);
 		} else
 			add_titlebar_buttons(w);
 		w.opaque = !on;
@@ -860,6 +1226,12 @@ void BeigeBoxWindowCreated(void *nswindow)
 	}
 }
 
+static void remove_titlebar_buttons(NSWindow *w)
+{
+	for (NSInteger i = (NSInteger)w.titlebarAccessoryViewControllers.count - 1; i >= 0; i--)
+		[w removeTitlebarAccessoryViewControllerAtIndex:i];
+}
+
 static void add_titlebar_buttons(NSWindow *w)
 {
 	if (!(w.styleMask & NSWindowStyleMaskTitled))
@@ -869,11 +1241,14 @@ static void add_titlebar_buttons(NSWindow *w)
 			if ([c.identifier isEqualToString:@"beigebox"])
 				return;
 
-		NSStackView *stack = [NSStackView stackViewWithViews:@[
+		NSArray<NSView *> *views = @[
 			titlebar_button(@"externaldrive.badge.plus", @"Mount Disk Image", @selector(mountImage:)),
 			titlebar_button(@"folder", @"Open Shared Folder", @selector(openShared:)),
 			titlebar_button(@"gearshape", @"Settings", @selector(openSettings:)),
-		]];
+		];
+		if (midi_buttons_shown)
+			views = [midi_buttons() arrayByAddingObjectsFromArray:views];
+		NSStackView *stack = [NSStackView stackViewWithViews:views];
 		stack.spacing = 4;
 		stack.edgeInsets = NSEdgeInsetsMake(0, 0, 0, 8);
 		NSTitlebarAccessoryViewController *acc = [[NSTitlebarAccessoryViewController alloc] init];

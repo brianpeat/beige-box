@@ -45,6 +45,8 @@
 #if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
 #include <SDL_syswm.h>
 #include "beigebox_ui.h"
+
+extern void (*InterruptHeldOffHook)(void);	// In newcpu.cpp
 #include "drive_icons.h"
 #include "guest_drives.h"
 #endif
@@ -2016,6 +2018,7 @@ static SDL_Rect coherence_cursor(void)
  */
 
 static int menu_bar_height = 0;					// 0 = nothing to cut
+static bool menu_bar_hidden = false;			// The host's menu bar has the menus
 static int gap_left = 0, gap_right = 0;			// The part cut out: gap_left <= x < gap_right
 static uint32 menu_bar_outline = 0xff;			// Color for the cut edges: that of the line along the bottom
 static vector<uint8> menu_bar_columns;			// For each column: is there something in the menu bar?
@@ -2036,8 +2039,14 @@ static void coherence_find_gap(SDL_Rect &r)
 	r.h = std::min(bottom, (int)drv->mode.y);
 
 	menu_bar_height = gap_left = gap_right = 0;
+	menu_bar_hidden = BeigeBoxMenusShown();
 	if (height < 12 || height > 64)
 		return;
+	if (menu_bar_hidden) {			// All of it is cut out
+		menu_bar_height = height;
+		gap_right = w;
+		return;
+	}
 	if (menu_bar_columns.size() != (size_t)w)
 		menu_bar_columns.assign(w, 1);	// (Until the cursor has moved away)
 
@@ -2281,13 +2290,133 @@ static void coherence_refresh(void)
 	update_sdl_video(NULL, 0, 0, drv->mode.x, drv->mode.y);
 }
 
+/*
+ *  The old Mac's pointer only follows the host's while our window is the active
+ *  one. Otherwise it waits in the corner of the screen, and the host's is shown.
+ */
+
+static const Uint32 POINTER_DELAY = 50;	// Milliseconds the old Mac needs to see that its pointer has moved
+
+static struct {
+	volatile bool parked;		// In the corner
+	volatile Uint32 back_at;	// When it last came out of it
+	volatile int x, y;			// Where the host's pointer is over the window, in the old Mac's pixels
+	bool active;				// The window was active at the last tick
+	Uint32 pressed_at;			// When a mouse button was last down
+} pointer;
+
+static bool window_active(void)
+{
+	return sdl_window && (SDL_GetWindowFlags(sdl_window) & SDL_WINDOW_INPUT_FOCUS);
+}
+
+static void pointer_move(int x, int y)
+{
+	if (pointer.parked) {
+		pointer.parked = false;
+		pointer.back_at = SDL_GetTicks();
+	}
+	drv->mouse_moved(x, y);
+}
+
+static void pointer_park(void)
+{
+	pointer.parked = true;
+	drv->mouse_moved(drv->mode.x - 1, drv->mode.y - 1);
+}
+
+// Called 60 times a second
+static void pointer_tick(void)
+{
+	if (drv == NULL || sdl_window == NULL || mouse_grabbed)
+		return;
+	const bool active = window_active(), was_active = pointer.active;
+	pointer.active = active;
+	if (SDL_GetGlobalMouseState(NULL, NULL) != 0)
+		pointer.pressed_at = SDL_GetTicks();
+	if (active) {
+		if (was_active)
+			return;
+		if (coherence_state == COHERENCE_OFF) {		// (Otherwise coherence_tick() does it)
+			SDL_ShowCursor(SDL_DISABLE);
+			if (SDL_GetMouseFocus() == sdl_window)
+				pointer_move(pointer.x, pointer.y);
+		} else if (!coherence.through)
+			SDL_ShowCursor(SDL_DISABLE);
+	} else if (SDL_GetTicks() - pointer.pressed_at >= 300) {	// Let drags finish
+		SDL_ShowCursor(SDL_ENABLE);
+		if (!pointer.parked)
+			pointer_park();
+	}
+}
+
+/*
+ *  A click that makes our window active finds the old Mac's pointer in the corner.
+ *  Hold the button back until the pointer has arrived. (Only used by handle_events())
+ */
+
+static struct {
+	int button;					// -1 = none
+	bool pressed;				// The old Mac has been told
+	bool released;				// It's up again, but the old Mac hasn't been told
+	Uint32 since;
+} held_click = {-1, false, false, 0};
+
+static void guest_button(int button, bool down)
+{
+	if (button == 0)
+		down ? StickyMenusMouseDown() : StickyMenusMouseUp();
+	else
+		down ? ADBMouseDown(button) : ADBMouseUp(button);
+}
+
+static void held_click_tick(bool now)
+{
+	if (held_click.button < 0 || (!now && SDL_GetTicks() - held_click.since < POINTER_DELAY))
+		return;
+	if (!held_click.pressed) {
+		guest_button(held_click.button, true);
+		held_click.pressed = true;
+		held_click.since = SDL_GetTicks();
+		if (held_click.released && !now)
+			return;				// So that programs see the button down
+	}
+	if (held_click.released)
+		guest_button(held_click.button, false);
+	held_click.button = -1;
+}
+
+static void pointer_button(int button, bool down, int x, int y)
+{
+	if (down) {
+		held_click_tick(true);
+		if (!mouse_grabbed) {
+			pointer.x = x;
+			pointer.y = y;
+			pointer.pressed_at = SDL_GetTicks();
+			if (!StickyMenusMouseMoved(x, y))
+				pointer_move(x, y);
+			if (SDL_GetTicks() - pointer.back_at < POINTER_DELAY) {
+				held_click.button = button;
+				held_click.pressed = held_click.released = false;
+				held_click.since = SDL_GetTicks();
+				return;
+			}
+		}
+	} else if (held_click.button == button) {
+		held_click.released = true;
+		return;
+	}
+	guest_button(button, down);
+}
+
 static void coherence_click_through(bool through)
 {
 	coherence.through = through;
 	BeigeBoxSetClickThrough(through);
-	SDL_ShowCursor(through ? SDL_ENABLE : SDL_DISABLE);
+	SDL_ShowCursor(through || !window_active() ? SDL_ENABLE : SDL_DISABLE);
 	if (through)
-		drv->mouse_moved(drv->mode.x - 1, drv->mode.y - 1);	// Tuck the old Mac's cursor into the corner
+		pointer_park();
 }
 
 // Turn the normal window into the see-through one
@@ -2461,8 +2590,12 @@ static void coherence_tick(void)
 				!coherence_mask[(size_t)y * drv->mode.x + x];
 			if (through != coherence.through)
 				coherence_click_through(through);
-			if (!through && (SDL_GetWindowFlags(sdl_window) & SDL_WINDOW_INPUT_FOCUS))
-				drv->mouse_moved(x, y);
+			if (!through) {
+				pointer.x = x;
+				pointer.y = y;
+				if (window_active())
+					pointer_move(x, y);
+			}
 			break;
 		}
 
@@ -2474,16 +2607,43 @@ static void coherence_tick(void)
 }
 #endif
 
+#ifdef BEIGEBOX_RESIZE
+static uint32 last_video_interrupt = 0;		// SDL_GetTicks()
+
+// The old Mac holds its interrupts off, so VideoInterrupt() isn't called. If that
+// goes on it has probably crashed: keep the window, its buttons and the host's menus alive.
+static void interrupt_held_off(void)
+{
+	static bool active = false;
+	static uint32 last = 0;
+	const uint32 t = SDL_GetTicks();
+	if (active || last_video_interrupt == 0 || t - last_video_interrupt < 1000 || t - last < 16)
+		return;
+	active = true;
+	SDL_PumpEvents();
+	BeigeBoxMIDITick(coherence_state == COHERENCE_ON);
+	last = SDL_GetTicks();
+	active = false;
+}
+#endif
+
 void VideoInterrupt(void)
 {
 	// We must fill in the events queue in the same thread that did call SDL_SetVideoMode()
 	SDL_PumpEvents();
 
 #ifdef BEIGEBOX_RESIZE
+	last_video_interrupt = SDL_GetTicks();
+	InterruptHeldOffHook = interrupt_held_off;
+	BeigeBoxMIDITick(coherence_state == COHERENCE_ON);
 	check_window_resize();
 	coherence_tick();
+	pointer_tick();
 	BeigeBoxLookTick(coherence_state == COHERENCE_ON);
 	StickyMenusTick();
+	BeigeBoxMenusTick(coherence_state == COHERENCE_ON);
+	if (coherence_state == COHERENCE_ON && menu_bar_hidden != BeigeBoxMenusShown())
+		coherence_refresh();
 	VideoResizeTick();
 #endif
 
@@ -3052,6 +3212,9 @@ static void handle_events(void)
 	const int n_max_events = sizeof(events) / sizeof(events[0]);
 	int n_events;
 
+#ifdef BEIGEBOX_RESIZE
+	held_click_tick(false);
+#endif
 	while ((n_events = SDL_PeepEvents(events, n_max_events, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT)) > 0) {
 		for (int i = 0; i < n_events; i++) {
 			SDL_Event & event = events[i];
@@ -3061,22 +3224,32 @@ static void handle_events(void)
 			// Mouse button
 			case SDL_MOUSEBUTTONDOWN: {
 				unsigned int button = event.button.button;
+#ifdef BEIGEBOX_RESIZE
+				if (button >= SDL_BUTTON_LEFT && button <= SDL_BUTTON_RIGHT)
+					pointer_button(button == SDL_BUTTON_LEFT ? 0 : button == SDL_BUTTON_RIGHT ? 1 : 2, true, event.button.x, event.button.y);
+#else
 				if (button == SDL_BUTTON_LEFT)
 					StickyMenusMouseDown();
 				else if (button == SDL_BUTTON_RIGHT)
 					ADBMouseDown(1);
 				else if (button == SDL_BUTTON_MIDDLE)
 					ADBMouseDown(2);
+#endif
 				break;
 			}
 			case SDL_MOUSEBUTTONUP: {
 				unsigned int button = event.button.button;
+#ifdef BEIGEBOX_RESIZE
+				if (button >= SDL_BUTTON_LEFT && button <= SDL_BUTTON_RIGHT)
+					pointer_button(button == SDL_BUTTON_LEFT ? 0 : button == SDL_BUTTON_RIGHT ? 1 : 2, false, event.button.x, event.button.y);
+#else
 				if (button == SDL_BUTTON_LEFT)
 					StickyMenusMouseUp();
 				else if (button == SDL_BUTTON_RIGHT)
 					ADBMouseUp(1);
 				else if (button == SDL_BUTTON_MIDDLE)
 					ADBMouseUp(2);
+#endif
 				break;
 			}
 
@@ -3084,9 +3257,18 @@ static void handle_events(void)
 			case SDL_MOUSEMOTION:
 				if (mouse_grabbed) {
 					drv->mouse_moved(event.motion.xrel, event.motion.yrel);
+#ifdef BEIGEBOX_RESIZE
+				} else {
+					pointer.x = event.motion.x;
+					pointer.y = event.motion.y;
+					if ((window_active() || event.motion.state) && !StickyMenusMouseMoved(event.motion.x, event.motion.y))
+						pointer_move(event.motion.x, event.motion.y);
+				}
+#else
 				} else if (!StickyMenusMouseMoved(event.motion.x, event.motion.y)) {
 					drv->mouse_moved(event.motion.x, event.motion.y);
 				}
+#endif
 				break;
 
 			case SDL_MOUSEWHEEL: {
@@ -3108,6 +3290,10 @@ static void handle_events(void)
 					const int v = (int)lines_down, h = (int)lines_right;
 					lines_down -= v;
 					lines_right -= h;
+					if (pointer.parked)			// Windows in the background scroll too
+						ScrollPointer(pointer.x, pointer.y);
+					else
+						ScrollPointer(-1, -1);
 					ScrollWheel(v, h);
 					break;
 				}

@@ -48,6 +48,8 @@ extern void MIDIBridgeDetach(MIDIBridge *bridge);
 // Direct byte access, used by the emulated SCC serial chip.
 // Bytes sent here are parsed and published on the virtual source.
 extern void MIDIBridgeSend(MIDIBridge *bridge, const unsigned char *data, int len);
+// Turn off all notes in the host apps that listen (nothing if no MIDI was sent).
+extern void MIDIBridgeSilence(MIDIBridge *bridge);
 // Fetch one byte that host apps sent to the virtual destination.
 // Only bytes that arrive while no file descriptor session is attached are queued.
 extern bool MIDIBridgeReceive(MIDIBridge *bridge, unsigned char *byte);

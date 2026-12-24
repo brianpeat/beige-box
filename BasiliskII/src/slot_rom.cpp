@@ -51,6 +51,9 @@ static int slot_rom_size = 0;
 uint32 SlotROMResizeFilter = 0, SlotROMResizeProc = 0, SlotROMNewDeskProc = 0, SlotROMCopyDeskProc = 0, SlotROMSetDeskProc = 0, SlotROMAlertVolumeProc = 0;
 uint32 SlotROMLookProcs[LOOK_KINDS];
 uint32 SlotROMStickyProcs[STICKY_KINDS];
+uint32 SlotROMMenuChosenProc = 0, SlotROMSystemMenuProc = 0, SlotROMFrontProc = 0, SlotROMWindowVariantProc = 0;
+uint32 SlotROMSystemIconSuiteProc = 0;
+uint32 SlotROMMenuBarProc = 0;
 uint32 SlotROMTrackControl = 0, SlotROMGetMouse = 0, SlotROMTestControlProc = 0, SlotROMOpenDriveProc = 0, SlotROMFinderProc = 0;
 uint32 SlotROMLaunchDone = 0, SlotROMTempMaxMemProc = 0, SlotROMTempNewHandleProc = 0, SlotROMTempHandleProc = 0;
 
@@ -593,6 +596,82 @@ bool InstallSlotROM(void)
 		Word(0x4ed0);						// jmp (a0)
 	}
 
+	// When the item was chosen in the host's menu bar (see host_menus.cpp): d0 = result
+	uint32 menuChosenProc = p;
+	Word(0x205f);						// movea.l (sp)+,a0
+	Word(0x588f);						// addq.l #4,sp         startPt
+	Word(0x2e80);						// move.l d0,(sp)
+	Word(0x4ed0);						// jmp (a0)
+
+
+	// Get the menu bar's drawing code: on the stack are the return address, 'MBDF' and
+	// room for the result, a0 points to the menu list. Apple Menu Options puts a number
+	// of its own (0xcdcd) in the list and answers to it with a patch of GetResource();
+	// a program that puts GetResource() back as it found it when it started (EZVision)
+	// removes that patch, and the ROM then jumped to a routine it didn't get.
+	uint32 menuBarProc = p;
+	Word(0x594f);						// subq.w	#4,sp
+	Word(0x2f3c); Long(0x4d424446);		// move.l	#'MBDF',-(sp)
+	Word(0x3f28); Word(0x0004);			// move.w	mbResID(a0),-(sp)
+	Word(0x31fc); Word(0xffff); Word(0x0b9e);	// move.w	#-1,RomMapInsert
+	Word(0xa9a0);						// GetResource()
+	Word(0x201f);						// move.l	(sp)+,d0
+	Word(0x6614);						// bne.s	1
+	Word(0x594f);						// subq.w	#4,sp
+	Word(0x2f3c); Long(0x4d424446);		// move.l	#'MBDF',-(sp)
+	Word(0x4267);						// clr.w	-(sp)			The normal one
+	Word(0x31fc); Word(0xffff); Word(0x0b9e);	// move.w	#-1,RomMapInsert
+	Word(0xa9a0);						// GetResource()
+	Word(0x201f);						// move.l	(sp)+,d0
+	Word(0x205f);						//1 move.l	(sp)+,a0
+	Word(0x584f);						// addq.w	#4,sp
+	Word(0x2e80);						// move.l	d0,(sp)
+	Word(0x4ed0);						// jmp		(a0)
+	// NewIconSuite() in the system heap, for the Keyboard menu (see rsrc_patches.cpp).
+	// Stack: return address, address for the suite, result
+	uint32 systemIconSuiteProc = p;
+	Word(0x2f38); Word(0x0118);			// move.l TheZone,-(sp)
+	Word(0x21f8); Word(0x02a6); Word(0x0118);	// move.l SysZone,TheZone
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x2f2f); Word(0x000a);			// move.l 10(sp),-(sp)
+	Word(0x303c); Word(0x0207);			// move.w #$207,d0      NewIconSuite
+	Word(0xabc9);						// _IconDispatch
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x21df); Word(0x0118);			// move.l (sp)+,TheZone
+	Word(0x205f);						// movea.l (sp)+,a0
+	Word(0x588f);						// addq.l #4,sp
+	Word(0x3e80);						// move.w d0,(sp)
+	Word(0x4ed0);						// jmp (a0)
+
+	// Let the system carry out d0 = result, from one of its own menus
+	uint32 systemMenuProc = p;
+	Word(0x2f00);						// move.l d0,-(sp)
+	Word(0xa9b5);						// _SystemMenu
+	Word(0x4e75);						// rts
+
+	// a2 = 16 bytes for the serial numbers of the running and the front process
+	uint32 frontProc = p;
+	Word(0x558f);						// subq.l #2,sp         OSErr result
+	Word(0x4852);						// pea (a2)
+	Word(0x3f3c); Word(0x0037);			// move.w #$37,-(sp)    GetCurrentProcess
+	Word(0xa88f);						// _OSDispatch
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x486a); Word(0x0008);			// pea 8(a2)
+	Word(0x70ff);						// moveq #-1,d0
+	Word(0x2f00);						// move.l d0,-(sp)
+	Word(0x3f3c); Word(0x0039);			// move.w #$39,-(sp)    GetFrontProcess
+	Word(0xa88f);						// _OSDispatch
+	Word(0x588f);						// addq.l #4,sp
+	Word(0x4e75);						// rts
+
+	// a2 = window; returns d0 = GetWVariant()
+	uint32 windowVariantProc = p;
+	Word(0x558f);						// subq.l #2,sp
+	Word(0x2f0a);						// move.l a2,-(sp)
+	Word(0xa80a);						// _GetWVariant
+	Word(0x301f);						// move.w (sp)+,d0
+	Word(0x4e75);						// rts
+
 	// Beige Box: bring the Finder to the front. a2 = cleared block with 0: process
 	// serial number, 8: ProcessInfoRec; returns d3 = OSErr
 	uint32 finderProc = p;
@@ -826,6 +905,12 @@ bool InstallSlotROM(void)
 		SlotROMLookProcs[kind] = ROMBaseMac + ROMSize - slot_rom_size + lookProcs[kind];
 	for (int kind = 0; kind < STICKY_KINDS; kind++)
 		SlotROMStickyProcs[kind] = ROMBaseMac + ROMSize - slot_rom_size + stickyProcs[kind];
+	SlotROMMenuBarProc = ROMBaseMac + ROMSize - slot_rom_size + menuBarProc;
+	SlotROMSystemIconSuiteProc = ROMBaseMac + ROMSize - slot_rom_size + systemIconSuiteProc;
+	SlotROMMenuChosenProc = ROMBaseMac + ROMSize - slot_rom_size + menuChosenProc;
+	SlotROMSystemMenuProc = ROMBaseMac + ROMSize - slot_rom_size + systemMenuProc;
+	SlotROMFrontProc = ROMBaseMac + ROMSize - slot_rom_size + frontProc;
+	SlotROMWindowVariantProc = ROMBaseMac + ROMSize - slot_rom_size + windowVariantProc;
 	SlotROMTrackControl = ROMBaseMac + ROMSize - slot_rom_size + trackControl;
 	SlotROMGetMouse = ROMBaseMac + ROMSize - slot_rom_size + getMouse;
 	SlotROMOpenDriveProc = ROMBaseMac + ROMSize - slot_rom_size + openDriveProc;

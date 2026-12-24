@@ -223,6 +223,22 @@ void Execute68kTrap(uint16 trap, struct M68kRegisters *r)
 
 
 /*
+ *  Interrupt mask of the status register
+ */
+
+int Get68kInterruptLevel(void)
+{
+	return regs.intmask;
+}
+
+void Set68kInterruptLevel(int level)
+{
+	regs.intmask = level;
+	SPCFLAGS_SET( SPCFLAG_INT );
+}
+
+
+/*
  *  Execute 68k subroutine
  *  The executed routine must reside in UAE memory!
  *  r->a[7] and r->sr are unused!

@@ -36,6 +36,7 @@
 #include "macos_util.h"
 #include "prefs.h"
 #include "scroll_wheel.h"
+#include "host_menus.h"
 #include "low_launch.h"
 #include "modern_look.h"
 #include "extfs.h"
@@ -1138,6 +1139,7 @@ void VideoGNEFilter(M68kRegisters *r)
 	GuestDriveOpenFilter(r);
 	LowLaunchGNEFilter();
 	ModernLookGNEFilter(r);
+	HostMenusGNEFilter(r);
 	resize_busy = false;
 
 	uint32 id = resize_pending_id;

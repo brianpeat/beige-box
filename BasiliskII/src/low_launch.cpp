@@ -112,6 +112,16 @@ static uint32 take(const M68kRegisters *r, uint32 size)
 	return q.a[0];
 }
 
+// The same for a whole free block. The old Mac rounds sizes up, so it may refuse to
+// give us a block of exactly the size it told us about
+static uint32 take_most(const M68kRegisters *r, uint32 size)
+{
+	uint32 h = 0;
+	for (uint32 less = 0; h == 0 && less <= BLOCK_ROOM && less < size; less += 4)
+		h = take(r, size - less);
+	return h;
+}
+
 static void lock(const M68kRegisters *r, uint32 handle)
 {
 	M68kRegisters q = *r;
@@ -142,7 +152,7 @@ static bool take_high_memory(const M68kRegisters *r, uint32 need)
 		const uint32 size = largest_block(r) & ~3;
 		if (size < need)
 			return false;
-		uint32 h = take(r, size);
+		uint32 h = take_most(r, size);
 		if (h == 0)
 			return false;
 		const uint32 start = ReadMacInt32(h);
@@ -163,7 +173,7 @@ static bool take_high_memory(const M68kRegisters *r, uint32 need)
 		const uint32 low = take(r, low_size);
 		if (low == 0)
 			return false;
-		h = size > low_size + 2 * BLOCK_ROOM ? take(r, size - low_size - BLOCK_ROOM) : 0;
+		h = size > low_size + 3 * BLOCK_ROOM ? take_most(r, size - low_size - BLOCK_ROOM) : 0;
 		if (h) {
 			lock(r, h);
 			blocks.push_back(h);

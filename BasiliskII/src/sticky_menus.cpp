@@ -34,6 +34,7 @@
 #include "adb.h"
 #include "slot_rom.h"
 #include "sticky_menus.h"
+#include "host_menus.h"
 
 #define DEBUG 0
 #include "debug.h"
@@ -113,7 +114,12 @@ void StickyMenusSet(bool on)
 // d0 = which routine; its original's address goes back in a0
 void StickyMenusOpening(M68kRegisters *r)
 {
-	r->a[0] = originals[r->d[0] & 1];
+	const int kind = r->d[0] & 1;
+	if (kind == STICKY_MENU_BAR && HostMenusSelect(r)) {
+		r->a[0] = SlotROMMenuChosenProc;	// Chosen in the host's menu bar
+		return;
+	}
+	r->a[0] = originals[kind];
 	B2_lock_mutex(lock);
 	bool hold = false;
 	if (enabled && can_open) {

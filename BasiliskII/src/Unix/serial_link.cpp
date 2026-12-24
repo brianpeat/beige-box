@@ -34,6 +34,7 @@
 #include <glob.h>
 #endif
 
+#include "midi_monitor.h"
 #include "serial_link.h"
 
 SerialLink *SerialPortLink[2] = {NULL, NULL};
@@ -49,6 +50,7 @@ static const size_t QUEUE_SIZE = 16384;		// Bytes kept in each direction
 static const double RETRY_TIME = 1.0;		// Seconds between attempts to open the device
 static const double LINGER_TIME = 2.0;		// Programs may switch the chip off and on again
 static const double DRAIN_TIME = 1.0;		// Give up on output that is stuck this long
+static const unsigned MIDI_BAUD = 31250;
 
 struct SerialLink {
 	std::string device;
@@ -61,10 +63,14 @@ struct SerialLink {
 	bool replugged;				// The driver has to set its speed again
 	std::string path;			// Device that is open
 
+	pthread_mutex_t out_lock;	// Held while writing, so the monitor sees the same order
+	MIDIMonitor *monitor;		// For the traffic lights and Panic
+
 	pthread_mutex_t lock;		// Guards everything below
 	pthread_t thread;
 	int wake_pipe[2];
 	bool quit;
+	bool silence;				// Turn off all notes
 	SerialLinkConfig config;
 	bool config_changed;
 	bool chip_active;			// The chip used the port last, not the driver
@@ -332,6 +338,61 @@ static void release(SerialLink *l, bool unplugged = false)
 
 
 /*
+ *  MIDI
+ */
+
+ssize_t SerialLinkWrite(SerialLink *l, int fd, const void *data, size_t len, bool midi)
+{
+	pthread_mutex_lock(&l->out_lock);
+	ssize_t n = write(fd, data, len);
+	const int error = errno;
+	if (midi && n > 0)
+		MIDIMonitorOut(l->monitor, (const unsigned char *)data, (int)n);
+	pthread_mutex_unlock(&l->out_lock);
+	errno = error;
+	return n;
+}
+
+void SerialLinkDidRead(SerialLink *l, const void *data, size_t len, bool midi)
+{
+	if (midi)
+		MIDIMonitorIn(l->monitor, (const unsigned char *)data, (int)len);
+}
+
+// Turn off all notes, between two bytes of whatever the old Mac is sending
+static void send_silence(SerialLink *l)
+{
+	const int fd = acquire(l);		// The program may have closed the port already
+	if (fd < 0)
+		return;
+	pthread_mutex_lock(&l->fd_lock);
+	const bool alone = l->users == 1;
+	pthread_mutex_unlock(&l->fd_lock);
+	if (alone) {
+		SerialLinkConfig c;
+		memset(&c, 0, sizeof(c));
+		c.baud = MIDI_BAUD;
+		c.data_bits = 8;
+		apply_config(fd, c);
+	}
+	pthread_mutex_lock(&l->out_lock);
+	const std::string s = MIDIMonitorSilence(l->monitor, true);
+	const double until = now() + DRAIN_TIME;
+	for (size_t done = 0; done < s.size() && now() < until; ) {
+		ssize_t n = write(fd, s.data() + done, s.size() - done);
+		if (n > 0)
+			done += n;
+		else if (n < 0 && (errno == EAGAIN || errno == EINTR))
+			usleep(2000);
+		else
+			break;
+	}
+	pthread_mutex_unlock(&l->out_lock);
+	release(l);						// Waits until it is out, if nobody else has the port open
+}
+
+
+/*
  *  Thread that moves the serial chip's bytes
  */
 
@@ -351,13 +412,17 @@ static void *link_thread(void *arg)
 
 	for (;;) {
 		pthread_mutex_lock(&l->lock);
-		bool quit = l->quit, enabled = l->config.enabled, active = l->chip_active;
+		bool quit = l->quit, silence = l->silence, enabled = l->config.enabled, active = l->chip_active;
+		l->silence = false;
 		SerialLinkConfig config = l->config;
 		bool apply = l->config_changed && active;
 		std::vector<unsigned char> out;
 		if (fd >= 0)
 			out.assign(l->tx.begin(), l->tx.end());
 		pthread_mutex_unlock(&l->lock);
+
+		if (silence)
+			send_silence(l);
 
 		double t = now();
 		int timeout = -1;
@@ -417,7 +482,7 @@ static void *link_thread(void *arg)
 			pthread_mutex_unlock(&l->lock);
 		}
 		if (!out.empty() && !failed) {
-			ssize_t n = write(fd, &out[0], out.size());
+			ssize_t n = SerialLinkWrite(l, fd, &out[0], out.size(), config.baud == MIDI_BAUD);
 			if (n > 0) {
 				pthread_mutex_lock(&l->lock);
 				l->tx.erase(l->tx.begin(), l->tx.begin() + n);
@@ -442,6 +507,7 @@ static void *link_thread(void *arg)
 				unsigned char buf[1024];
 				ssize_t n = read(fd, buf, sizeof(buf));
 				if (n > 0) {
+					SerialLinkDidRead(l, buf, n, config.baud == MIDI_BAUD);
 					pthread_mutex_lock(&l->lock);
 					for (ssize_t i = 0; i < n && l->rx.size() < QUEUE_SIZE; i++)
 						l->rx.push_back(buf[i]);
@@ -474,12 +540,14 @@ SerialLink *SerialLinkCreate(const char *device)
 	l->fd = -1;
 	l->users = 0;
 	l->dead = l->driver_open = l->replugged = false;
-	l->quit = l->config_changed = l->chip_active = false;
+	l->quit = l->silence = l->config_changed = l->chip_active = false;
 	memset(&l->config, 0, sizeof(l->config));
 	l->config.baud = 9600;
 	l->config.data_bits = 8;
 	pthread_mutex_init(&l->fd_lock, NULL);
 	pthread_mutex_init(&l->lock, NULL);
+	pthread_mutex_init(&l->out_lock, NULL);
+	l->monitor = MIDIMonitorCreate();
 	if (pipe(l->wake_pipe) < 0) {
 		delete l;
 		return NULL;
@@ -513,7 +581,19 @@ void SerialLinkDestroy(SerialLink *l)
 	close(l->wake_pipe[1]);
 	pthread_mutex_destroy(&l->lock);
 	pthread_mutex_destroy(&l->fd_lock);
+	pthread_mutex_destroy(&l->out_lock);
+	MIDIMonitorDestroy(l->monitor);
 	delete l;
+}
+
+void SerialLinkSilence(SerialLink *l)
+{
+	if (l == NULL || !MIDIMonitorUsed(l->monitor))
+		return;
+	pthread_mutex_lock(&l->lock);
+	l->silence = true;
+	pthread_mutex_unlock(&l->lock);
+	wake(l);
 }
 
 int SerialLinkOpen(SerialLink *l)

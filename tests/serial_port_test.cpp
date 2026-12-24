@@ -39,6 +39,8 @@ static std::string device = "";
 void SetInterruptFlag(uint32) {}
 static int ticks = 0;
 void Execute68k(uint32 addr, M68kRegisters *) { if (addr == 0x1234) ticks++; }
+int Get68kInterruptLevel(void) { return 0; }
+void Set68kInterruptLevel(int) {}
 void TriggerInterrupt(void) { interrupts++; }
 const char *PrefsFindString(const char *name, int) { return !strcmp(name, "seriala") ? device.c_str() : NULL; }
 void Set_pthread_attr(pthread_attr_t *attr, int) { pthread_attr_init(attr); }

@@ -12,6 +12,7 @@
 #ifndef SERIAL_LINK_H
 #define SERIAL_LINK_H
 
+#include <sys/types.h>
 #include <termios.h>
 
 /*
@@ -46,6 +47,12 @@ extern void SerialLinkClose(SerialLink *link);
 // The driver is about to use the port. Returns true if the chip has used it
 // since, in which case the driver has to apply its line settings again.
 extern bool SerialLinkClaim(SerialLink *link);
+// Write to the device (as write() does), or tell what was read from it. 'midi'
+// says that the port runs at MIDI's speed, so the bytes are watched.
+extern ssize_t SerialLinkWrite(SerialLink *link, int fd, const void *data, size_t len, bool midi);
+extern void SerialLinkDidRead(SerialLink *link, const void *data, size_t len, bool midi);
+// Turn off all notes (nothing if no MIDI was sent). Works with the port closed, too.
+extern void SerialLinkSilence(SerialLink *link);
 // Apply line settings with any speed, such as MIDI's 31250 baud
 extern bool SerialLinkApply(int fd, struct termios *mode, unsigned baud);
 // Speed that the Mac meant by a slightly different one (9562 -> 9600)

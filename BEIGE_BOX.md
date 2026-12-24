@@ -46,8 +46,9 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | Disk browser (HFS images on the host) | Works; read-only copy while a running Mac uses the disk |
 | Printing to a PDF or a printer on the host | PDFs work from SimpleText and Deluxe Music on System 7.6.1; not yet tried on a real printer |
 | Apps that use the Serial Driver instead of the chip | Bridged too (not widely tested) |
-| Real serial devices through a USB serial adapter | Tested with a simulated adapter only |
-| OMS, MIDI Manager, FreeMIDI | Not tested yet |
+| Real serial devices through a USB serial adapter | Deluxe Music plays an Alesis QSR through an FTDI adapter; input from a synth not yet tried |
+| MIDI Manager 2.0.2 | PatchBay and EZVision open with it; put Apple's MIDI Driver loose in the System Folder, not in Extensions |
+| OMS, FreeMIDI | Not tested yet |
 | Mac OS 8.x | Not tested yet |
 
 ### How it works
@@ -387,7 +388,10 @@ plug it back in.
   Mac, since some lose data through a dock or hub.
 - MIDI programs use 31,250 baud. That suits a synthesizer with a serial port at that
   speed. On an Alesis QS set the rear switch to **PC** and Global page 15 to
-  **PC 31.25K**; the cable has to carry RTS and CTS as well as the data lines.
+  **PC 31.25K**; the cable has to carry RTS and CTS as well as the data lines. The QSR
+  rack has no switch: set I/O Mode (Global page 11) to **PC 31.25K**. Its MIDI jacks are off
+  meanwhile.
+- A change of port takes effect after **Shut Down** and a new start; Restart isn't enough.
 - Old programs that ask for the interface clock can be left at 1 MHz.
 
 ### Coherence (experimental)
@@ -415,6 +419,9 @@ normal window, at the size and place it had.
 - The old Mac's other desktop icons (the Trash, CD-ROMs, files) stay its own, and
   sit on top of yours if they share a corner.
 
+An experiment, off to begin with: **View > Old Menus in the Mac Menu Bar in Coherence**
+puts the menus of the old Mac's front program in your Mac's own menu bar.
+
 How it works: the desktop is painted in one color (RGB 7F 80 81) that is shown as
 see-through. The old drive icons are found in the picture by their outline, which
 is Basilisk II's own, and left out. Showing a color as see-through was done before
@@ -424,6 +431,12 @@ versions of Basilisk II.
 
 In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
 connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
+
+Once the old Mac uses MIDI, the title bar shows an **IN** and an **OUT** light and a
+**Panic** button. Panic turns off every note on every channel. Beige Box sends that itself,
+so it also works when the old Mac has crashed. It doesn't stop a song that is playing. In
+Coherence the lights are in the menu bar; click them to panic. **View > MIDI Panic** does
+the same. The lights ignore MIDI clock and active sensing, which would keep them on.
 
 ### Menus that stay open
 
@@ -505,8 +518,8 @@ The rest of the file uses Basilisk II's usual settings; see `BasiliskII/README`.
 The MIDI bridge has its own test program:
 
 ```
-clang++ -std=c++17 -IBasiliskII/src/MacOSX tests/midi_bridge_test.cpp \
-  BasiliskII/src/MacOSX/midi_coremidi.cpp -framework CoreMIDI \
+clang++ -std=c++17 -IBasiliskII/src/MacOSX -IBasiliskII/src/Unix tests/midi_bridge_test.cpp \
+  BasiliskII/src/MacOSX/midi_coremidi.cpp BasiliskII/src/Unix/midi_monitor.cpp -framework CoreMIDI \
   -framework CoreFoundation -o /tmp/midi_bridge_test && /tmp/midi_bridge_test
 ```
 

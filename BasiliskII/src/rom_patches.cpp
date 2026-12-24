@@ -40,6 +40,7 @@
 #include "rom_patches.h"
 #include "modern_look.h"
 #include "sticky_menus.h"
+#include "host_menus.h"
 #include "scc.h"
 #include "via.h"
 
@@ -763,6 +764,7 @@ void InstallDrivers(uint32 pb)
 	// Before programs get their own trap tables
 	ModernLookInstall();
 	StickyMenusReset();
+	HostMenusReset();
 }
 
 
@@ -1678,6 +1680,20 @@ static bool patch_rom_32(void)
 	*wp++ = htons(M68K_EMUL_OP_IRQ);
 	*wp++ = htons(0x4a80);		// tst.l	d0
 	*wp = htons(0x67f4);		// beq		0x4080a294
+
+	// Drawing the menu bar: do without the code asked for if there is none (see slot_rom.cpp)
+	static const uint8 menu_bar_dat[] = {0x3f, 0x28, 0x00, 0x04, 0x31, 0xfc, 0xff, 0xff, 0x0b, 0x9e, 0xa9, 0xa0, 0x21, 0xdf, 0x0b, 0x58};
+	base = find_rom_data(0x17000, 0x19000, menu_bar_dat, sizeof(menu_bar_dat));
+	D(bug("menu_bar %08lx\n", base));
+	if (base && SlotROMMenuBarProc) {
+		wp = (uint16 *)(ROMBaseHost + base);
+		*wp++ = htons(M68K_JSR);
+		*wp++ = htons(SlotROMMenuBarProc >> 16);
+		*wp++ = htons(SlotROMMenuBarProc & 0xffff);
+		*wp++ = htons(M68K_NOP);
+		*wp++ = htons(M68K_NOP);
+		*wp = htons(M68K_NOP);
+	}
 	return true;
 }
 

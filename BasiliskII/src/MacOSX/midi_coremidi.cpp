@@ -24,6 +24,7 @@
 #include <stdlib.h>
 
 #include "midi_coremidi.h"
+#include "midi_monitor.h"
 
 // The classic MIDIPacketList API is deprecated in favor of UMP event lists,
 // but it is still supported and maps one-to-one onto a MIDI 1.0 byte stream.
@@ -147,6 +148,7 @@ void MIDIStreamParserFeed(MIDIStreamParser *p, const unsigned char *data, int le
 
 struct MIDIBridge {
 	char name[128];
+	MIDIMonitor *monitor;			// For the traffic lights and Panic
 	MIDIEndpointRef source;			// Mac -> host
 	MIDIEndpointRef destination;	// host -> Mac
 
@@ -208,6 +210,9 @@ static SInt32 unique_id_for(const char *name, int direction)
 static void destination_read(const MIDIPacketList *list, void *ref_con, void *)
 {
 	MIDIBridge *b = (MIDIBridge *)ref_con;
+	const MIDIPacket *p = &list->packet[0];
+	for (UInt32 i = 0; i < list->numPackets; i++, p = MIDIPacketNext(p))
+		MIDIMonitorIn(b->monitor, p->data, p->length);
 	pthread_mutex_lock(&b->lock);
 	if (b->host_fd < 0) {
 		// No serial driver session: queue bytes for the emulated SCC
@@ -273,6 +278,7 @@ static void emit_flush(EmitContext *e)
 static void emit_message(const unsigned char *msg, int len, void *ctx)
 {
 	EmitContext *e = (EmitContext *)ctx;
+	MIDIMonitorOut(e->bridge->monitor, msg, len);
 	MIDIPacket *next = MIDIPacketListAdd(e->list, sizeof(e->buffer), e->pkt, 0, len, msg);
 	if (next == NULL) {
 		emit_flush(e);
@@ -325,6 +331,7 @@ MIDIBridge *MIDIBridgeCreate(const char *name)
 	memset(b, 0, sizeof(*b));
 	strlcpy(b->name, name, sizeof(b->name));
 	b->host_fd = -1;
+	b->monitor = MIDIMonitorCreate();
 	pthread_mutex_init(&b->lock, NULL);
 	pthread_mutex_init(&b->direct_lock, NULL);
 	MIDIStreamParserReset(&b->parser);
@@ -444,6 +451,21 @@ void MIDIBridgeSend(MIDIBridge *b, const unsigned char *data, int len)
 	MIDIStreamParserFeed(&b->direct_parser, data, len, emit_message, &e);
 	emit_flush(&e);
 	pthread_mutex_unlock(&b->direct_lock);
+}
+
+void MIDIBridgeSilence(MIDIBridge *b)
+{
+	if (b == NULL || !MIDIMonitorUsed(b->monitor))
+		return;
+	// The port only carries whole messages, so these can go in between
+	const std::string s = MIDIMonitorSilence(b->monitor, false);
+	EmitContext e;
+	e.bridge = b;
+	e.list = (MIDIPacketList *)e.buffer;
+	e.pkt = MIDIPacketListInit(e.list);
+	for (size_t i = 0; i + 3 <= s.size(); i += 3)
+		emit_message((const unsigned char *)s.data() + i, 3, &e);
+	emit_flush(&e);
 }
 
 bool MIDIBridgeReceive(MIDIBridge *b, unsigned char *byte)

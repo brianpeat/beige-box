@@ -48,6 +48,7 @@
 #include "serial.h"
 #include "serial_defs.h"
 #include "serial_link.h"
+#include "midi_monitor.h"
 
 extern "C" {
 #include "sshpty.h"
@@ -211,6 +212,21 @@ void SerialExit(void)
 {
 	delete (XSERDPort *)the_serd_port[0];
 	delete (XSERDPort *)the_serd_port[1];
+}
+
+
+/*
+ *  Turn off all MIDI notes. Doesn't need the old Mac, so it works after a crash, too.
+ */
+
+void MIDIPanic(void)
+{
+	for (int i = 0; i < 2; i++) {
+#ifdef HAVE_FRAMEWORK_COREMIDI
+		MIDIBridgeSilence(MIDIPortBridge[i]);
+#endif
+		SerialLinkSilence(SerialPortLink[i]);
+	}
 }
 
 
@@ -875,6 +891,8 @@ void *XSERDPort::input_func(void *arg)
 				}
 				if (actual <= 0)
 					break;
+				if (s->link)
+					SerialLinkDidRead(s->link, (uint8 *)buf + total, actual, s->baud == 31250);
 				total += actual;
 				// As on a real Mac, a read from a device completes when it has everything
 				if (s->protocol != serial || total >= (int32)length)
@@ -964,7 +982,8 @@ void *XSERDPort::output_func(void *arg)
 		while (remaining > 0) {
 			if (s->io_killed || s->quitting)
 				break;
-			actual = (int32)write(s->fd, ptr, remaining);
+			actual = (int32)(s->link ? SerialLinkWrite(s->link, s->fd, ptr, remaining, s->baud == 31250)
+				: write(s->fd, ptr, remaining));
 			if (actual < 0) {
 				if (errno == EINTR)
 					continue;

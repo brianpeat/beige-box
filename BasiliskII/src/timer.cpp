@@ -769,7 +769,11 @@ void TimerInterrupt(void)
 				M68kRegisters r;
 				r.a[0] = addr;
 				r.a[1] = tm;
+				// Some tasks (EZVision's) return with a lower interrupt level, which
+				// the next one mustn't start with
+				const int level = Get68kInterruptLevel();
 				Execute68k(r.a[0], &r);
+				Set68kInterruptLevel(level);
 				D(bug(" returned from TimeTask\n"));
 			}
 		}

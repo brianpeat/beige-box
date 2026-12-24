@@ -66,6 +66,8 @@ struct mac_rect { int top, left, bottom, right; };
 
 static std::atomic<int> waiting_v(0), waiting_h(0);	// Lines to scroll (positive = down, right)
 
+static std::atomic<int> pointer_v(-1), pointer_h(-1);	// The host's pointer, if the old Mac's isn't following it
+
 static struct {
 	bool posted;		// Waiting for the program to get it
 	int age;			// Ticks since then
@@ -116,6 +118,13 @@ void ScrollWheel(int down, int right)
 		add_lines(waiting_v, down);
 	if (right)
 		add_lines(waiting_h, right);
+}
+
+// Scroll what's here, instead of under the old Mac's own pointer (-1 = under that)
+void ScrollPointer(int x, int y)
+{
+	pointer_h = x;
+	pointer_v = y;
 }
 
 bool ScrollPending(void)
@@ -239,13 +248,24 @@ static bool aim_at_arrow(const M68kRegisters *r, uint32 window, const mac_rect &
 	return false;
 }
 
+static void get_pointer(int &v, int &h)
+{
+	v = pointer_v;
+	h = pointer_h;
+	if (v < 0 || h < 0) {
+		v = (int16)ReadMacInt16(Mouse);
+		h = (int16)ReadMacInt16(Mouse + 2);
+	}
+}
+
 // Set up the click for a control
 static bool aim_at_control(const M68kRegisters *r, uint32 window, uint32 control, const mac_rect &bar, bool vertical, bool forward)
 {
 	int origin_v, origin_h;
 	window_origin(window, origin_v, origin_h);
 	const int moved_v = (int16)ReadMacInt16(window + 16), moved_h = (int16)ReadMacInt16(window + 18);	// portRect
-	const int mouse_v = (int16)ReadMacInt16(Mouse), mouse_h = (int16)ReadMacInt16(Mouse + 2);
+	int mouse_v, mouse_h;
+	get_pointer(mouse_v, mouse_h);
 	click.vertical = vertical;
 	click.window = window;
 	click.control = control;
@@ -285,7 +305,8 @@ static bool aim_at_control(const M68kRegisters *r, uint32 window, uint32 control
 // one that belongs to what's under the pointer
 static bool find_scroll_bar(const M68kRegisters *r, bool vertical, bool forward)
 {
-	const int mouse_v = (int16)ReadMacInt16(Mouse), mouse_h = (int16)ReadMacInt16(Mouse + 2);
+	int mouse_v, mouse_h;
+	get_pointer(mouse_v, mouse_h);
 	int n = 0;
 	for (uint32 w = ReadMacInt32(WindowList); w && n < 200; w = ReadMacInt32(w + 144), n++) {
 		if (!ReadMacInt8(w + 110) || !in_rect(window_bounds(w), mouse_v, mouse_h))

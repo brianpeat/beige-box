@@ -16,6 +16,7 @@
 struct M68kRegisters;
 
 extern void ScrollWheel(int down, int right);		// Lines; negative = up, left
+extern void ScrollPointer(int x, int y);			// Where to scroll; -1 = under the old Mac's pointer
 extern bool ScrollPending(void);
 extern void ScrollTick(void);						// 60 times a second
 extern void ScrollReset(void);						// The old Mac restarted

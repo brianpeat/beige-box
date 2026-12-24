@@ -1320,6 +1320,10 @@ static void do_trace (void)
 	}
 }
 
+// Called when an interrupt waits because the program holds interrupts off, which
+// a crashed one may do forever
+void (*InterruptHeldOffHook)(void) = NULL;
+
 int m68k_do_specialties (void)
 {
 #if USE_JIT
@@ -1345,7 +1349,8 @@ int m68k_do_specialties (void)
 				Interrupt (intr);
 				regs.stopped = 0;
 				SPCFLAGS_CLEAR( SPCFLAG_STOP );
-			}
+			} else if (intr != -1 && InterruptHeldOffHook)
+				InterruptHeldOffHook();
 		}
 	}
 	if (SPCFLAGS_TEST( SPCFLAG_TRACE ))
@@ -1357,7 +1362,8 @@ int m68k_do_specialties (void)
 		if (intr != -1 && intr > regs.intmask) {
 			Interrupt (intr);
 			regs.stopped = 0;
-		}
+		} else if (intr != -1 && InterruptHeldOffHook)
+			InterruptHeldOffHook();
 	}
 	if (SPCFLAGS_TEST( SPCFLAG_INT )) {
 		SPCFLAGS_CLEAR( SPCFLAG_INT );

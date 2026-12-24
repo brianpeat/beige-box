@@ -215,7 +215,9 @@ void VIAInterrupt(void)
 		M68kRegisters r;
 		memset(&r, 0, sizeof(r));
 		r.a[1] = ReadMacInt32(0x1d4);				// VIA, as the Mac's own dispatcher passes it
+		const int level = Get68kInterruptLevel();	// Some routines (EZVision's) return with a lower one
 		Execute68k(routine, &r);
+		Set68kInterruptLevel(level);
 	}
 }
 

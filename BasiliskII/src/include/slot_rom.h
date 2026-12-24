@@ -28,6 +28,9 @@ extern void ChecksumSlotROM(void);
 extern uint32 SlotROMResizeFilter, SlotROMResizeProc, SlotROMNewDeskProc, SlotROMCopyDeskProc, SlotROMSetDeskProc, SlotROMAlertVolumeProc;
 extern uint32 SlotROMLookProcs[];			// Around the drawing routines (see modern_look.cpp)
 extern uint32 SlotROMStickyProcs[];		// In front of MenuSelect and PopUpMenuSelect (see sticky_menus.cpp)
+extern uint32 SlotROMSystemIconSuiteProc;	// NewIconSuite() in the system heap (see rsrc_patches.cpp)
+extern uint32 SlotROMMenuBarProc;		// Gets the menu bar's drawing code (see rom_patches.cpp)
+extern uint32 SlotROMMenuChosenProc, SlotROMSystemMenuProc, SlotROMFrontProc, SlotROMWindowVariantProc;	// See host_menus.cpp
 extern uint32 SlotROMTrackControl, SlotROMGetMouse, SlotROMTestControlProc;	// For scrolling (see scroll_wheel.cpp)
 extern uint32 SlotROMOpenDriveProc, SlotROMFinderProc;						// See guest_drives.cpp
 extern uint32 SlotROMLaunchDone, SlotROMTempMaxMemProc, SlotROMTempNewHandleProc, SlotROMTempHandleProc;	// See low_launch.cpp
