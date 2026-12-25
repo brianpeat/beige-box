@@ -34,6 +34,9 @@
 #include <semaphore.h>
 #include <termios.h>
 #include <errno.h>
+#include <time.h>
+
+#include <string>
 
 #ifdef __linux__
 #include <linux/lp.h>
@@ -49,6 +52,7 @@
 #include "serial_defs.h"
 #include "serial_link.h"
 #include "midi_monitor.h"
+#include "scc.h"
 
 extern "C" {
 #include "sshpty.h"
@@ -93,47 +97,28 @@ static int cfmakeraw(struct termios *termios_p)
 // Driver private variables
 class XSERDPort : public SERDPort {
 public:
-	XSERDPort(const char *dev, int port_index, const char *port_label)
+	XSERDPort(const char *dev, int port_index, const char *port_label) : index(port_index), label(port_label)
 	{
-		device_name = dev;
-		protocol = serial;
 		fd = -1;
 		wake_pipe[0] = wake_pipe[1] = -1;
 		pid = 0;
+		opened = primed = false;
 		input_thread_active = output_thread_active = false;
+		keep_requests = false;
+		read_so_far = write_so_far = 0;
+		retry_at = 0;
 		midi_bridge = NULL;
 		link = NULL;
 		baud = 9600;
-
-		// "midi" or "midi:<name>" bridges the port to CoreMIDI virtual ports
-		if (dev && (!strcmp(dev, "midi") || !strncmp(dev, "midi:", 5))) {
-			protocol = midi;
-#ifdef HAVE_FRAMEWORK_COREMIDI
-			char name[128];
-			if (dev[4] == ':' && dev[5])
-				snprintf(name, sizeof(name), "%s", dev + 5);
-			else
-				snprintf(name, sizeof(name), "Midi Mac %s", port_label);
-			midi_bridge = MIDIBridgeCreate(name);
-			MIDIPortBridge[port_index] = midi_bridge;
-#else
-			printf("WARNING: MIDI serial ports are not supported in this build\n");
-#endif
-		} else if (dev && *dev && dev[0] != '|') {
-			link = SerialLinkCreate(dev);
-			SerialPortLink[port_index] = link;
-		}
-
+		memset(&mode, 0, sizeof(mode));
 		Set_pthread_attr(&thread_attr, 2);
+		set_device(dev);
 	}
 
 	virtual ~XSERDPort()
 	{
 		close();
-#ifdef HAVE_FRAMEWORK_COREMIDI
-		MIDIBridgeDestroy(midi_bridge);
-#endif
-		SerialLinkDestroy(link);
+		free_device();
 	}
 
 	virtual int16 open(uint16 config);
@@ -143,11 +128,21 @@ public:
 	virtual int16 status(uint32 pb, uint32 dce, uint16 code);
 	virtual int16 close(void);
 
+	void change_device(const char *dev);
+	const char *device(void) const { return device_name; }
+
 private:
+	void set_device(const char *dev);
+	void free_device(void);
+	bool connect(bool keep_settings);
+	void disconnect(void);
+	bool start_workers(void);
+	void stop_workers(bool keep);
+	void retry(void);
 	bool open_pty(void);
 	bool configure(uint16 config);
 	void set_handshake(uint32 s, bool with_dtr);
-	void apply_mode(void) { SerialLinkApply(fd, &mode, baud); }
+	void apply_mode(void) { if (protocol == serial && fd >= 0) SerialLinkApply(fd, &mode, baud); }
 	void claim(void);
 	void close_device(void);
 	void wake_workers(void);
@@ -156,15 +151,24 @@ private:
 	static void *input_func(void *arg);
 	static void *output_func(void *arg);
 
-	const char *device_name;			// Device name
+	const int index;					// 0 = modem, 1 = printer
+	const char *const label;
+	std::string device_store;
+	const char *device_name;			// Device name, NULL = off
 	enum {serial, parallel, pty, midi}
 		protocol;						// Type of device
-	int fd;								// FD of device
+	int fd;								// FD of device. -1 while the port is open: the device was changed
+										// to one that isn't there, so nothing comes in and output is lost
+	bool opened;						// The Mac has the port open
+	bool primed;						// and has used the driver to read or write
+	double retry_at;					// Time to look for the missing device again
 	int wake_pipe[2];					// Self-pipe to wake blocked I/O workers
 	pid_t pid;							// PID of child process
 
 	volatile bool io_killed;			// Flag: KillIO called, I/O threads must not call deferred tasks
 	volatile bool quitting;				// Flag: Quit threads
+	bool keep_requests;					// Flag: they are replaced, and the new ones go on with the requests
+	int32 read_so_far, write_so_far;	// Bytes of such a request that are done
 
 	pthread_attr_t thread_attr;			// Input/output thread attributes
 
@@ -216,6 +220,86 @@ void SerialExit(void)
 
 
 /*
+ *  Connect a port to something else, also while a Mac program has it open.
+ *  Call this on the emulation thread, but not from within a driver call.
+ */
+
+void SerialSetDevice(int port, const char *dev)
+{
+	((XSERDPort *)the_serd_port[port])->change_device(dev);
+}
+
+const char *SerialDevice(int port)
+{
+	return the_serd_port[port] ? ((XSERDPort *)the_serd_port[port])->device() : NULL;
+}
+
+void XSERDPort::set_device(const char *dev)
+{
+	device_store = dev ? dev : "";
+	device_name = dev ? device_store.c_str() : NULL;
+	protocol = serial;
+
+	// "midi" or "midi:<name>" bridges the port to CoreMIDI virtual ports
+	if (dev && (!strcmp(dev, "midi") || !strncmp(dev, "midi:", 5))) {
+		protocol = midi;
+#ifdef HAVE_FRAMEWORK_COREMIDI
+		char name[128];
+		if (dev[4] == ':' && dev[5])
+			snprintf(name, sizeof(name), "%s", dev + 5);
+		else
+			snprintf(name, sizeof(name), "Midi Mac %s", label);
+		midi_bridge = MIDIBridgeCreate(name);
+		MIDIPortBridge[index] = midi_bridge;
+#else
+		printf("WARNING: MIDI serial ports are not supported in this build\n");
+#endif
+	} else if (dev && *dev && dev[0] != '|') {
+		link = SerialLinkCreate(dev);
+		SerialPortLink[index] = link;
+	}
+}
+
+void XSERDPort::free_device(void)
+{
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	MIDIBridgeDestroy(midi_bridge);
+#endif
+	midi_bridge = NULL;
+	SerialLinkDestroy(link);
+	link = NULL;
+}
+
+void XSERDPort::change_device(const char *dev)
+{
+	if (dev ? device_name && !strcmp(dev, device_name) : !device_name)
+		return;
+	const bool had_link = link != NULL, chip = SerialLinkChipActive(link);
+	if (opened) {
+		stop_workers(true);
+		disconnect();
+	}
+
+	// Nothing else will end the notes that are on
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	MIDIBridgeSilence(midi_bridge);
+#endif
+	SerialLinkSilence(link);
+	free_device();
+
+	set_device(dev);
+	if (opened) {
+		connect(true);
+		start_workers();
+	}
+	SCCPortChanged(index);
+	// Input goes to whichever used the port last
+	if (opened && (had_link ? !chip : primed))
+		claim();
+}
+
+
+/*
  *  Turn off all MIDI notes. Doesn't need the old Mac, so it works after a crash, too.
  */
 
@@ -240,11 +324,33 @@ int16 XSERDPort::open(uint16 config)
 	if (device_name == NULL)
 		return openErr;
 
-	// Init variables
-	io_killed = false;
-	quitting = false;
+	memset(&mode, 0, sizeof(mode));
+	mode.c_cflag = HUPCL;
+	read_so_far = write_so_far = 0;
+	primed = false;
+	if (!connect(false))
+		return openErr;
+	if (link)
+		SerialLinkClaim(link);
+	configure(config);
+	if (!start_workers()) {
+		disconnect();
+		return openErr;
+	}
+	opened = true;
+	return noErr;
+}
 
-	// Open port, according to the syntax of the path
+
+/*
+ *  Open the device, according to the syntax of the path, with the settings that
+ *  the Mac has made or with default ones
+ */
+
+bool XSERDPort::connect(bool keep_settings)
+{
+	if (device_name == NULL)
+		return false;
 	if (device_name[0] == '|') {
 		// Open a process via ptys
 		if (!open_pty())
@@ -254,17 +360,15 @@ int16 XSERDPort::open(uint16 config)
 #ifdef HAVE_FRAMEWORK_COREMIDI
 		// Talk to CoreMIDI virtual ports through a socket
 		fd = MIDIBridgeAttach(midi_bridge);
-		if (fd < 0)
-			goto open_error;
-#else
-		return openErr;
 #endif
+		if (fd < 0)
+			return false;
 	}
 	else {
 		// Device special file
 		fd = SerialLinkOpen(link);
 		if (fd < 0)
-			goto open_error;
+			return false;
 
 #if defined(__linux__)
 		// Parallel port?
@@ -283,18 +387,24 @@ int16 XSERDPort::open(uint16 config)
 
 	// Configure port for raw mode
 	if (protocol == serial || protocol == pty) {
-		if (tcgetattr(fd, &mode) < 0)
+		const struct termios old = mode;
+		if (tcgetattr(fd, &mode) < 0) {
+			mode = old;
 			goto open_error;
+		}
 		cfmakeraw(&mode);
 		mode.c_cflag |= HUPCL | CLOCAL | CREAD;
 		mode.c_cc[VMIN] = 1;
 		mode.c_cc[VTIME] = 0;
-		tcsetattr(fd, TCSANOW, &mode);		// Not TCSAFLUSH: it waits for a device that is off
+		if (keep_settings && protocol == serial) {
+			const tcflag_t c = CSIZE | PARENB | PARODD | CSTOPB | CRTSCTS | HUPCL;
+			mode.c_cflag = (mode.c_cflag & ~c) | (old.c_cflag & c);
+			mode.c_iflag = (mode.c_iflag & ~INPCK) | (old.c_iflag & INPCK);
+			apply_mode();
+		} else
+			tcsetattr(fd, TCSANOW, &mode);	// Not TCSAFLUSH: it waits for a device that is off
 		tcflush(fd, TCIFLUSH);
 	}
-	if (link)
-		SerialLinkClaim(link);
-	configure(config);
 
 	// Use non-blocking I/O with poll() so KillIO/close() can wake blocked workers
 	{
@@ -302,8 +412,40 @@ int16 XSERDPort::open(uint16 config)
 		if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0)
 			goto open_error;
 	}
-	if (pipe(wake_pipe) < 0)
-		goto open_error;
+	return true;
+
+open_error:
+	disconnect();
+	return false;
+}
+
+void XSERDPort::disconnect(void)
+{
+	close_device();
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	if (protocol == midi)
+		MIDIBridgeDetach(midi_bridge);
+#endif
+
+	// Wait for the subprocess to exit
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+	pid = 0;
+}
+
+
+/*
+ *  Start and stop the input/output threads
+ */
+
+bool XSERDPort::start_workers(void)
+{
+	io_killed = false;
+	quitting = false;
+	if (pipe(wake_pipe) < 0) {
+		wake_pipe[0] = wake_pipe[1] = -1;
+		return false;
+	}
 	for (int i = 0; i < 2; i++) {
 		int flags = fcntl(wake_pipe[i], F_GETFL, 0);
 		if (flags >= 0)
@@ -311,37 +453,52 @@ int16 XSERDPort::open(uint16 config)
 		fcntl(wake_pipe[i], F_SETFD, FD_CLOEXEC);
 	}
 
-	// Start input/output threads
 	input_thread_cancel = false;
 	output_thread_cancel = false;
-	if (sem_init(&input_signal, 0, 0) < 0)
-		goto open_error;
-	if (sem_init(&output_signal, 0, 0) < 0)
-		goto open_error; 
-	input_thread_active = (pthread_create(&input_thread, &thread_attr, input_func, this) == 0);
-	output_thread_active = (pthread_create(&output_thread, &thread_attr, output_func, this) == 0);
-	if (!input_thread_active || !output_thread_active)
-		goto open_error;
-	return noErr;
+	if (sem_init(&input_signal, 0, 0) == 0) {
+		input_thread_active = (pthread_create(&input_thread, &thread_attr, input_func, this) == 0);
+		if (!input_thread_active)
+			sem_destroy(&input_signal);
+	}
+	if (sem_init(&output_signal, 0, 0) == 0) {
+		output_thread_active = (pthread_create(&output_thread, &thread_attr, output_func, this) == 0);
+		if (!output_thread_active)
+			sem_destroy(&output_signal);
+	}
+	if (!input_thread_active || !output_thread_active) {
+		stop_workers(false);
+		return false;
+	}
 
-open_error:
+	// Go on with what the previous threads didn't finish
+	if (keep_requests) {
+		keep_requests = false;
+		if (read_pending && !read_done)
+			sem_post(&input_signal);
+		if (write_pending && !write_done)
+			sem_post(&output_signal);
+	}
+	return true;
+}
+
+void XSERDPort::stop_workers(bool keep)
+{
+	keep_requests = keep;
+	if (input_thread_active || output_thread_active) {
+		quitting = true;
+		wake_workers();
+	}
 	if (input_thread_active) {
-		input_thread_cancel = true;
-#ifdef HAVE_PTHREAD_CANCEL
-		pthread_cancel(input_thread);
-#endif
+		sem_post(&input_signal);
 		pthread_join(input_thread, NULL);
-		sem_destroy(&input_signal);
 		input_thread_active = false;
+		sem_destroy(&input_signal);
 	}
 	if (output_thread_active) {
-		output_thread_cancel = true;
-#ifdef HAVE_PTHREAD_CANCEL
-		pthread_cancel(output_thread);
-#endif
+		sem_post(&output_signal);
 		pthread_join(output_thread, NULL);
-		sem_destroy(&output_signal);
 		output_thread_active = false;
+		sem_destroy(&output_signal);
 	}
 	for (int i = 0; i < 2; i++) {
 		if (wake_pipe[i] >= 0) {
@@ -349,12 +506,24 @@ open_error:
 			wake_pipe[i] = -1;
 		}
 	}
-	close_device();
-#ifdef HAVE_FRAMEWORK_COREMIDI
-	if (protocol == midi)
-		MIDIBridgeDetach(midi_bridge);
-#endif
-	return openErr;
+}
+
+
+/*
+ *  The port was changed to a device that wasn't there: is it now?
+ */
+
+void XSERDPort::retry(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	const double t = ts.tv_sec + ts.tv_nsec * 1e-9;
+	if (t < retry_at)
+		return;
+	retry_at = t + 1;
+	stop_workers(true);
+	connect(true);
+	start_workers();
 }
 
 
@@ -366,6 +535,8 @@ int16 XSERDPort::prime_in(uint32 pb, uint32 dce)
 {
 	// Send input command to input_thread
 	claim();
+	primed = true;
+	read_so_far = 0;
 	read_done = false;
 	read_pending = true;
 	input_pb = pb;
@@ -383,6 +554,8 @@ int16 XSERDPort::prime_out(uint32 pb, uint32 dce)
 {
 	// Send output command to output_thread
 	claim();
+	primed = true;
+	write_so_far = 0;
 	write_done = false;
 	write_pending = true;
 	output_pb = pb;
@@ -422,6 +595,7 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 			io_killed = false;
 			return noErr;
 
+		// Line settings are kept for a serial device, even if the port isn't one now
 		case kSERDConfiguration:
 			if (configure(ReadMacInt16(pb + csParam)))
 				return noErr;
@@ -444,8 +618,6 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 			return noErr;
 
 		case kSERDBaudRate: {
-			if (protocol != serial)
-				return noErr;
 			uint16 rate = ReadMacInt16(pb + csParam);
 			if (rate < 50)
 				rate = 50;
@@ -456,8 +628,6 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 		}
 
 		case kSERDClockMIDI:	// The interface supplies the clock for MIDI's speed
-			if (protocol != serial)
-				return noErr;
 			baud = 31250;
 			apply_mode();
 			return noErr;
@@ -468,8 +638,6 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 			return noErr;
 
 		case kSERDMiscOptions:
-			if (protocol != serial)
-				return noErr;
 			if (ReadMacInt8(pb + csParam) & kOptionPreserveDTR)
 				mode.c_cflag &= ~HUPCL;
 			else
@@ -519,16 +687,12 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 		}
 
 		case kSERD115KBaud:
-			if (protocol != serial)
-				return noErr;
 			baud = 115200;
 			apply_mode();
 			return noErr;
 
 		case kSERD230KBaud:
 		case kSERDSetHighSpeed:
-			if (protocol != serial)
-				return noErr;
 			baud = 230400;
 			apply_mode();
 			return noErr;
@@ -563,7 +727,7 @@ int16 XSERDPort::status(uint32 pb, uint32 dce, uint16 code)
 			WriteMacInt8(p + staXOffHold, 0);
 			WriteMacInt8(p + staRdPend, read_pending);
 			WriteMacInt8(p + staWrPend, write_pending);
-			if (protocol != serial) {
+			if (protocol != serial || fd < 0) {
 				WriteMacInt8(p + staCtsHold, 0);
 				WriteMacInt8(p + staDsrHold, 0);
 				WriteMacInt8(p + staModemStatus, dsrEvent | dcdEvent | ctsEvent);
@@ -594,42 +758,9 @@ int16 XSERDPort::status(uint32 pb, uint32 dce, uint16 code)
 
 int16 XSERDPort::close()
 {
-	// Kill threads
-	if (input_thread_active || output_thread_active) {
-		quitting = true;
-		wake_workers();
-	}
-	if (input_thread_active) {
-		sem_post(&input_signal);
-		pthread_join(input_thread, NULL);
-		input_thread_active = false;
-		sem_destroy(&input_signal);
-	}
-	if (output_thread_active) {
-		sem_post(&output_signal);
-		pthread_join(output_thread, NULL);
-		output_thread_active = false;
-		sem_destroy(&output_signal);
-	}
-
-	// Close wakeup pipe and port
-	for (int i = 0; i < 2; i++) {
-		if (wake_pipe[i] >= 0) {
-			::close(wake_pipe[i]);
-			wake_pipe[i] = -1;
-		}
-	}
-	close_device();
-#ifdef HAVE_FRAMEWORK_COREMIDI
-	if (protocol == midi)
-		MIDIBridgeDetach(midi_bridge);
-#endif
-
-	// Wait for the subprocess to exit
-	if (pid)
-		waitpid(pid, NULL, 0);
-	pid = 0;
-
+	stop_workers(false);
+	disconnect();
+	opened = false;
 	return noErr;
 }
 
@@ -656,6 +787,8 @@ void XSERDPort::close_device(void)
 
 void XSERDPort::claim(void)
 {
+	if (link && opened && fd < 0)
+		retry();
 	if (link && SerialLinkClaim(link))
 		apply_mode();
 }
@@ -718,8 +851,6 @@ bool XSERDPort::open_pty(void)
 bool XSERDPort::configure(uint16 config)
 {
 	D(bug(" configure %04x\n", config));
-	if (protocol != serial)
-		return true;
 	claim();
 
 	// Set number of stop bits
@@ -731,7 +862,7 @@ bool XSERDPort::configure(uint16 config)
 			mode.c_cflag |= CSTOPB;
 			break;
 		default:
-			return false;
+			return protocol != serial;
 	}
 
 	// Set parity mode
@@ -751,7 +882,7 @@ bool XSERDPort::configure(uint16 config)
 			mode.c_cflag &= ~PARODD;
 			break;
 		default:
-			return false;
+			return protocol != serial;
 	}
 
 	// Set number of data bits
@@ -786,9 +917,6 @@ void XSERDPort::set_handshake(uint32 s, bool with_dtr)
 	D(bug(" set_handshake %02x %02x %02x %02x %02x %02x %02x %02x\n",
 		ReadMacInt8(s + 0), ReadMacInt8(s + 1), ReadMacInt8(s + 2), ReadMacInt8(s + 3),
 		ReadMacInt8(s + 4), ReadMacInt8(s + 5), ReadMacInt8(s + 6), ReadMacInt8(s + 7)));
-	if (protocol != serial)
-		return;
-
 	if (with_dtr) {
 		if (ReadMacInt8(s + shkFCTS) || ReadMacInt8(s + shkFDTR))
 			mode.c_cflag |= CRTSCTS;
@@ -875,11 +1003,15 @@ void *XSERDPort::input_func(void *arg)
 		void *buf = Mac2HostAddr(ReadMacInt32(s->input_pb + ioBuffer));
 		uint32 length = ReadMacInt32(s->input_pb + ioReqCount);
 		D(bug("input_func waiting for %ld bytes of data...\n", length));
-		int32 actual = 0, total = 0;
-		if (length > 0) {
+		int32 actual = 0, total = s->read_so_far;
+		if ((int32)length > total) {
 			for (;;) {
 				if (s->io_killed || s->quitting)
 					break;
+				if (s->fd < 0) {		// Nothing is connected
+					s->wait_for_io(0);
+					continue;
+				}
 				actual = (int32)read(s->fd, (uint8 *)buf + total, length - total);
 				if (actual < 0 && errno == EINTR)
 					continue;
@@ -898,13 +1030,15 @@ void *XSERDPort::input_func(void *arg)
 				if (s->protocol != serial || total >= (int32)length)
 					break;
 			}
-			if (actual >= 0)
-				actual = total;
 		}
+		if (actual >= 0)
+			actual = total;
 		D(bug(" %ld bytes received\n", actual));
 
 		if (s->quitting) {
-			s->read_pending = s->read_done = false;
+			s->read_so_far = total;
+			if (!s->keep_requests)
+				s->read_pending = s->read_done = false;
 			break;
 		}
 
@@ -975,13 +1109,17 @@ void *XSERDPort::output_func(void *arg)
 		bug("\n");
 #endif
 
-		uint8 *ptr = (uint8 *)buf;
-		uint32 remaining = length;
-		int32 total = 0;
+		int32 total = s->write_so_far;
+		uint8 *ptr = (uint8 *)buf + total;
+		uint32 remaining = length - total;
 		int32 actual = 0;
 		while (remaining > 0) {
 			if (s->io_killed || s->quitting)
 				break;
+			if (s->fd < 0) {			// Nothing is connected
+				total += remaining;
+				break;
+			}
 			actual = (int32)(s->link ? SerialLinkWrite(s->link, s->fd, ptr, remaining, s->baud == 31250)
 				: write(s->fd, ptr, remaining));
 			if (actual < 0) {
@@ -1005,7 +1143,9 @@ void *XSERDPort::output_func(void *arg)
 		D(bug(" %ld bytes transmitted\n", actual));
 
 		if (s->quitting) {
-			s->write_pending = s->write_done = false;
+			s->write_so_far = total;
+			if (!s->keep_requests)
+				s->write_pending = s->write_done = false;
 			break;
 		}
 

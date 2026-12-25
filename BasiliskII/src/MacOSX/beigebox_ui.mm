@@ -41,6 +41,7 @@
 #include "host_menus.h"
 #include "midi_coremidi.h"
 #include "../Unix/midi_monitor.h"
+#include "../Unix/serial_link.h"
 
 static NSString *prefs_file = nil;
 static NSMenuItem *settings_item = nil;
@@ -784,8 +785,9 @@ static NSMenuItem *add_item(NSMenu *menu, NSString *title, SEL action, NSString 
 }
 
 /*
- *  MIDI menu: connects the old Mac's ports to the host's other MIDI ports. The
- *  choices are in midi.plist, next to the machine's prefs file.
+ *  MIDI menu: what the old Mac's ports are (MIDI, a serial adapter, or off), as in the
+ *  machine's prefs file, and which of the host's other MIDI ports they're connected to.
+ *  Those are in midi.plist, next to the prefs file.
  */
 
 static NSString *const MIDI_KEYS[2][2] = {
@@ -797,21 +799,20 @@ static NSString *midi_file(void)
 	return [prefs_file.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"midi.plist"];
 }
 
-static void load_midi_connections(void)
+static void load_midi_connections(int port)
 {
 	NSDictionary *all = [NSDictionary dictionaryWithContentsOfFile:midi_file()];
-	for (int port = 0; port < 2; port++)
-		for (int d = 0; d < 2; d++) {
-			NSArray *list = all[MIDI_KEYS[port][d]];
-			if (![list isKindOfClass:[NSArray class]])
+	for (int d = 0; d < 2; d++) {
+		NSArray *list = all[MIDI_KEYS[port][d]];
+		if (![list isKindOfClass:[NSArray class]])
+			continue;
+		for (NSDictionary *c in list) {
+			if (![c isKindOfClass:[NSDictionary class]] || ![c[@"Name"] isKindOfClass:[NSString class]]
+					|| ![c[@"ID"] isKindOfClass:[NSNumber class]])
 				continue;
-			for (NSDictionary *c in list) {
-				if (![c isKindOfClass:[NSDictionary class]] || ![c[@"Name"] isKindOfClass:[NSString class]]
-						|| ![c[@"ID"] isKindOfClass:[NSNumber class]])
-					continue;
-				MIDIBridgeConnect(MIDIPortBridge[port], d, [c[@"ID"] intValue], [c[@"Name"] UTF8String], true);
-			}
+			MIDIBridgeConnect(MIDIPortBridge[port], d, [c[@"ID"] intValue], [c[@"Name"] UTF8String], true);
 		}
+	}
 }
 
 static void save_midi_connections(void)
@@ -835,16 +836,165 @@ static void save_midi_connections(void)
 		show_alert(@"Could not save the MIDI connections", @"They work until you quit.");
 }
 
+/*
+ *  What the ports are
+ */
+
+static NSString *const PORT_KEYS[2] = {@"seriala", @"serialb"};
+static NSString *const PORT_TITLES[2] = {@"Modem Port", @"Printer Port"};
+static NSString *const PORTS_NOTIFICATION = @"io.github.brianpeat.beigebox.ports";
+
+static bool is_midi(NSString *device)
+{
+	return [device isEqualToString:@"midi"] || [device hasPrefix:@"midi:"];
+}
+
+// nil = off
+static NSString *port_device(int port)
+{
+	const char *d = SerialDevice(port);
+	return d && *d ? [NSString stringWithUTF8String:d] : nil;
+}
+
+static void set_port_device(int port, NSString *device)
+{
+	SerialSetDevice(port, device.length ? device.UTF8String : NULL);
+	load_midi_connections(port);
+}
+
+static NSString *read_prefs(void)
+{
+	NSString *s = [NSString stringWithContentsOfFile:prefs_file encoding:NSUTF8StringEncoding error:NULL];
+	return s ? s : [NSString stringWithContentsOfFile:prefs_file encoding:NSISOLatin1StringEncoding error:NULL];
+}
+
+static NSString *saved_port_device(NSString *prefs, int port)
+{
+	NSString *key = [PORT_KEYS[port] stringByAppendingString:@" "];
+	for (NSString *line in [prefs componentsSeparatedByString:@"\n"])
+		if ([line hasPrefix:key])
+			return [[line substringFromIndex:key.length] stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+	return nil;
+}
+
+// Only the port's line changes: the settings window may have saved others since the start
+static bool save_port_device(int port, NSString *device)
+{
+	NSString *prefs = read_prefs();
+	if (prefs == nil)
+		return false;
+	NSMutableArray *lines = [NSMutableArray array];
+	NSString *key = [PORT_KEYS[port] stringByAppendingString:@" "];
+	if (device)
+		[lines addObject:[key stringByAppendingString:device]];
+	for (NSString *line in [prefs componentsSeparatedByString:@"\n"])
+		if (![line hasPrefix:key] && ![line isEqualToString:PORT_KEYS[port]])
+			[lines addObject:line];
+	return [[lines componentsJoinedByString:@"\n"] writeToFile:prefs_file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
+// The settings window saved other ports
+static void listen_for_port_changes(void)
+{
+	[[NSDistributedNotificationCenter defaultCenter] addObserverForName:PORTS_NOTIFICATION object:prefs_file queue:nil
+		usingBlock:^(NSNotification *) {
+			NSString *prefs = read_prefs();
+			if (prefs == nil)
+				return;
+			NSString *now[2] = {saved_port_device(prefs, 0), saved_port_device(prefs, 1)};
+			// Free an adapter before the other port takes it
+			for (int port = 0; port < 2; port++)
+				if (port_device(port) && ![port_device(port) isEqualToString:now[port]])
+					set_port_device(port, nil);
+			for (int port = 0; port < 2; port++)
+				if (now[port] && ![now[port] isEqualToString:port_device(port)])
+					set_port_device(port, now[port]);
+		}];
+}
+
 @interface MIDIMenus : NSObject <NSMenuDelegate>
 @end
 
+static NSMenu *midi_top = nil;
+enum { DEVICE_MENU = 2 };		// Next to MIDI_PLAYS_TO and MIDI_LISTENS_TO
+
 @implementation MIDIMenus
+- (NSMenu *)add:(NSString *)title to:(NSMenu *)menu tag:(NSInteger)tag
+{
+	NSMenuItem *i = [menu addItemWithTitle:title action:nil keyEquivalent:@""];
+	i.tag = tag;
+	i.submenu = [[[NSMenu alloc] initWithTitle:title] autorelease];
+	i.submenu.delegate = self;
+	return i.submenu;
+}
+
+- (void)fillTop:(NSMenu *)menu
+{
+	for (int port = 0; port < 2; port++) {
+		NSString *device = port_device(port);
+		NSString *what = is_midi(device) ? @"MIDI" : device ? @"Serial Adapter" : @"Off";
+		[self add:[NSString stringWithFormat:@"%@: %@", PORT_TITLES[port], what] to:menu tag:port * 3 + DEVICE_MENU];
+		if (is_midi(device))
+			for (int d = 0; d < 2; d++) {
+				[self add:d == MIDI_PLAYS_TO ? @"Plays To" : @"Listens To" to:menu tag:port * 3 + d];
+				menu.itemArray.lastObject.indentationLevel = 1;
+			}
+		[menu addItem:[NSMenuItem separatorItem]];
+	}
+	add_item(menu, @"Panic (Stop All Notes)", @selector(panic:), @"");
+}
+
+- (void)fillDevices:(NSMenu *)menu port:(int)port
+{
+	static NSString *midi_names[2] = {nil, nil};		// "midi:<name>" comes back with its name
+	NSString *current = port_device(port), *other = port_device(1 - port);
+	if (is_midi(current)) {
+		[midi_names[port] release];
+		midi_names[port] = [current copy];
+	}
+	__block bool listed = false;
+	void (^add)(NSString *, NSString *) = ^(NSString *title, NSString *device) {
+		const bool on = device ? [device isEqualToString:current] : current == nil;
+		const bool taken = [device hasPrefix:@"/dev/"] && [device isEqualToString:other];
+		if (taken)
+			title = [title stringByAppendingFormat:@" \u2014 used by the %@", port ? @"modem port" : @"printer port"];
+		NSMenuItem *i = [menu addItemWithTitle:title action:taken && !on ? nil : @selector(chooseDevice:) keyEquivalent:@""];
+		i.target = self;
+		i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+		i.representedObject = device ? @{@"Port": @(port), @"Device": device} : @{@"Port": @(port)};
+		listed |= on;
+	};
+	add(@"MIDI", midi_names[port] ? midi_names[port] : @"midi");
+	add(@"Off", nil);
+	[menu addItem:[NSMenuItem separatorItem]];
+	add(@"Any USB Serial Adapter", @"usbserial");
+	for (const SerialAdapter &a : SerialAdapters())
+		add([NSString stringWithFormat:@"%s (%@)", a.name.c_str(),
+			[@(a.path.c_str()) stringByReplacingOccurrencesOfString:@"/dev/cu." withString:@""]], @(a.path.c_str()));
+	if (!listed)
+		add([current hasPrefix:@"/dev/"]
+			? [[current stringByReplacingOccurrencesOfString:@"/dev/cu." withString:@""] stringByAppendingString:@" (not connected)"]
+			: current, current);
+}
+
 // Devices can come and go, so the lists are made when they open
 - (void)menuNeedsUpdate:(NSMenu *)menu
 {
-	const int port = (int)[menu.supermenu itemAtIndex:[menu.supermenu indexOfItemWithSubmenu:menu]].tag / 2;
-	const int direction = (int)[menu.supermenu itemAtIndex:[menu.supermenu indexOfItemWithSubmenu:menu]].tag % 2;
+	if (menu == midi_top) {
+		[menu removeAllItems];
+		[self fillTop:menu];
+		return;
+	}
+	const NSInteger at = [menu.supermenu indexOfItemWithSubmenu:menu];
+	if (at < 0)
+		return;
+	const int tag = (int)[menu.supermenu itemAtIndex:at].tag;
+	const int port = tag / 3, direction = tag % 3;
 	[menu removeAllItems];
+	if (direction == DEVICE_MENU) {
+		[self fillDevices:menu port:port];
+		return;
+	}
 	for (const MIDIHostPort &p : MIDIBridgeHostPorts(MIDIPortBridge[port], direction)) {
 		NSString *name = @(p.name.c_str());
 		NSMenuItem *i = [menu addItemWithTitle:p.present ? name : [name stringByAppendingString:@" (not connected)"]
@@ -864,31 +1014,26 @@ static void save_midi_connections(void)
 		[c[@"Name"] UTF8String], sender.state != NSControlStateValueOn);
 	save_midi_connections();
 }
+
+- (void)chooseDevice:(NSMenuItem *)sender
+{
+	if (sender.state == NSControlStateValueOn)
+		return;
+	const int port = [sender.representedObject[@"Port"] intValue];
+	NSString *device = sender.representedObject[@"Device"];
+	set_port_device(port, device);
+	if (!save_port_device(port, device))
+		show_alert(@"Could not save the port", @"It works until you quit.");
+}
 @end
 
 static NSMenu *midi_menu(void)
 {
 	static MIDIMenus *delegate = [[MIDIMenus alloc] init];
-	NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"MIDI"] autorelease];
-	for (int port = 0; port < 2; port++) {
-		NSString *title = port ? @"Printer Port" : @"Modem Port";
-		MIDIBridge *b = MIDIPortBridge[port];
-		if (b == NULL) {
-			[menu addItemWithTitle:[title stringByAppendingString:@" (not set to MIDI in Settings)"] action:nil keyEquivalent:@""];
-		} else {
-			[menu addItemWithTitle:title action:nil keyEquivalent:@""];
-			for (int d = 0; d < 2; d++) {
-				NSMenuItem *i = [menu addItemWithTitle:d == MIDI_PLAYS_TO ? @"Plays To" : @"Listens To" action:nil keyEquivalent:@""];
-				i.tag = port * 2 + d;
-				i.indentationLevel = 1;
-				i.submenu = [[[NSMenu alloc] initWithTitle:i.title] autorelease];
-				i.submenu.delegate = delegate;
-			}
-		}
-		[menu addItem:[NSMenuItem separatorItem]];
-	}
-	add_item(menu, @"Panic (Stop All Notes)", @selector(panic:), @"");
-	return menu;
+	midi_top = [[NSMenu alloc] initWithTitle:@"MIDI"];
+	midi_top.delegate = delegate;
+	[delegate menuNeedsUpdate:midi_top];
+	return midi_top;
 }
 
 /*
@@ -1007,7 +1152,9 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			top.submenu = HostPrintingMenu();
 			[main_menu insertItem:top atIndex:MIN((NSInteger)3, [main_menu numberOfItems])];
 
-			load_midi_connections();
+			for (int port = 0; port < 2; port++)
+				load_midi_connections(port);
+			listen_for_port_changes();
 			top = [[NSMenuItem alloc] initWithTitle:@"MIDI" action:nil keyEquivalent:@""];
 			top.submenu = midi_menu();
 			[main_menu insertItem:top atIndex:MIN((NSInteger)4, [main_menu numberOfItems])];

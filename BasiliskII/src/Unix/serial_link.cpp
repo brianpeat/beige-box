@@ -203,12 +203,12 @@ static uint64_t usb_interface(io_object_t port)
 }
 #endif
 
-// Paths of the USB serial adapters that are plugged in. Two drivers can make a port for the
+// The USB serial adapters that are plugged in. Two drivers can make a port for the
 // same adapter (Apple's and the chip maker's): only the one named after its serial number
 // counts, or the Mac's two ports could end up on one cable. The launcher does the same.
-static std::vector<std::string> usb_adapters(void)
+std::vector<SerialAdapter> SerialAdapters(void)
 {
-	std::vector<std::string> found;
+	std::vector<SerialAdapter> found;
 #ifdef __APPLE__
 	io_iterator_t it;
 	if (IOServiceGetMatchingServices(MACH_PORT_NULL,
@@ -224,13 +224,21 @@ static std::vector<std::string> usb_adapters(void)
 		if (usb && path && CFGetTypeID(path) == CFStringGetTypeID()
 		 && CFStringGetCString((CFStringRef)path, buf, sizeof(buf), kCFStringEncodingUTF8))
 		{
-			std::string p = buf;
+			SerialAdapter a = {buf, "USB serial adapter"};
+			const std::string &p = a.path;
+			CFTypeRef name = IORegistryEntrySearchCFProperty(port, kIOServicePlane, CFSTR("USB Product Name"), NULL,
+				kIORegistryIterateRecursively | kIORegistryIterateParents);
+			if (name && CFGetTypeID(name) == CFStringGetTypeID()
+			 && CFStringGetCString((CFStringRef)name, buf, sizeof(buf), kCFStringEncodingUTF8))
+				a.name = buf;
+			if (name)
+				CFRelease(name);
 			uint64_t place = usb_interface(port);
 			size_t i = 0;
 			while (i < places.size() && (place == 0 || places[i] != place))
 				i++;
 			if (i == places.size()) {
-				found.push_back(p);
+				found.push_back(a);
 				places.push_back(place);
 			} else {
 				CFTypeRef serial = IORegistryEntrySearchCFProperty(port, kIOServicePlane, CFSTR("USB Serial Number"),
@@ -239,7 +247,7 @@ static std::vector<std::string> usb_adapters(void)
 				 && CFStringGetCString((CFStringRef)serial, buf, sizeof(buf), kCFStringEncodingUTF8)) {
 					std::string s = buf;
 					if (!s.empty() && p.size() > s.size() && p.compare(p.size() - s.size(), s.size(), s) == 0)
-						found[i] = p;
+						found[i] = a;
 				}
 				if (serial)
 					CFRelease(serial);
@@ -256,7 +264,7 @@ static std::vector<std::string> usb_adapters(void)
 	glob_t g;
 	if (glob("/dev/ttyUSB*", 0, NULL, &g) == 0)
 		for (size_t i = 0; i < g.gl_pathc; i++)
-			found.push_back(g.gl_pathv[i]);
+			found.push_back({g.gl_pathv[i], "USB serial adapter"});
 	globfree(&g);
 #endif
 	return found;
@@ -285,9 +293,10 @@ static void open_link(SerialLink *l)
 {
 	if (l->fd < 0 || l->dead) {
 		std::vector<std::string> paths;
-		if (l->device == "usbserial")
-			paths = usb_adapters();
-		else
+		if (l->device == "usbserial") {
+			for (const SerialAdapter &a : SerialAdapters())
+				paths.push_back(a.path);
+		} else
 			paths.push_back(l->device);
 		// An adapter that the other port has open refuses to open again
 		for (const std::string &p : paths) {
@@ -672,6 +681,16 @@ bool SerialLinkClaim(SerialLink *l)
 	l->replugged = false;
 	pthread_mutex_unlock(&l->fd_lock);
 	return was_active || replugged;
+}
+
+bool SerialLinkChipActive(SerialLink *l)
+{
+	if (l == NULL)
+		return false;
+	pthread_mutex_lock(&l->lock);
+	const bool active = l->chip_active;
+	pthread_mutex_unlock(&l->lock);
+	return active;
 }
 
 // Call with the lock held: the chip takes the port over from the driver

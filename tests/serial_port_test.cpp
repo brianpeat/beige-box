@@ -19,9 +19,15 @@
 #include <atomic>
 #include <string>
 
+#define noErr host_noErr		// macos_util.h has one, too
+#include <CoreMIDI/CoreMIDI.h>
+#undef noErr
+
 #include "cpu_emulation.h"
 #include "macos_util.h"
 #include "main.h"
+#include "midi_coremidi.h"
+#include "midi_monitor.h"
 #include "prefs.h"
 #include "scc.h"
 #include "serial.h"
@@ -149,6 +155,31 @@ static bool driver_send(const std::string &s)
 	bool ok = wait_done(drv->write_done);
 	drv->write_pending = drv->write_done = false;
 	return ok && ReadMacInt32(PB_OUT + ioActCount) == s.size();
+}
+
+// Another host program sends MIDI to the Mac's port
+static const char *MIDI_NAME = "BB Switch Test";
+static bool host_sends(const std::string &s)
+{
+	static MIDIClientRef client = 0;
+	static MIDIPortRef port = 0;
+	if (!client) {
+		MIDIClientCreate(CFSTR("BB Test"), NULL, NULL, &client);
+		MIDIOutputPortCreate(client, CFSTR("Out"), &port);
+	}
+	for (ItemCount i = 0; i < MIDIGetNumberOfDestinations(); i++) {
+		CFStringRef name = NULL;
+		MIDIEndpointRef e = MIDIGetDestination(i);
+		MIDIObjectGetStringProperty(e, kMIDIPropertyName, &name);
+		char b[100] = "";
+		if (name) { CFStringGetCString(name, b, sizeof(b), kCFStringEncodingUTF8); CFRelease(name); }
+		if (strcmp(b, MIDI_NAME))
+			continue;
+		MIDIPacketList l;
+		MIDIPacketListAdd(&l, sizeof(l), MIDIPacketListInit(&l), 0, s.size(), (const Byte *)s.data());
+		return MIDISend(port, e, &l) == noErr;
+	}
+	return false;
 }
 
 int main(void)
@@ -298,6 +329,85 @@ int main(void)
 	start_read(4); say("here");
 	check(finish_read() == "here", "and receives");
 	drv->close();
+
+	// The port is connected to something else while the driver has it open
+	const std::string midi = std::string("midi:") + MIDI_NAME, note("\x90\x3c\x40", 3);
+	check(drv->open(stop20 | evenParity | data7 | baud2400) == noErr, "driver opens the port for switching");
+	start_read(6); say("abc"); ms(60);
+	SerialSetDevice(0, NULL);
+	check(!SerialPortLink[0] && !SerialDevice(0) && drv->read_pending && !drv->read_done, "off: a read goes on waiting");
+	check(driver_send("nowhere"), "and writes don't hang");
+	drv->status(PB_IN, 0, kSERDInputCount);
+	check(ReadMacInt32(PB_IN + csParam) == 0, "nothing comes in");
+	control(kSERDBaudRate, 19200);
+	SerialSetDevice(0, link_path);
+	ms(20);
+	m = settings();
+	check(cfgetospeed(&m) == 19200 && (m.c_cflag & PARENB) && !(m.c_cflag & PARODD) && (m.c_cflag & CSTOPB) && (m.c_cflag & CSIZE) == CS7,
+		"back on: the program's settings apply, also those it made meanwhile");
+	say("def");
+	check(finish_read() == "abcdef", "and the read completes with the rest");
+	check(driver_send("back") && hear(4) == "back", "driver sends");
+
+	SerialSetDevice(0, midi.c_str());
+	check(MIDIPortBridge[0] && !SerialPortLink[0], "switched to MIDI");
+	control(kSERDClockMIDI, 0x80);
+	start_read(3);
+	check(host_sends(note) && finish_read() == note, "MIDI comes in through the open port");
+	unsigned out = MIDICountOut();
+	check(driver_send(note), "and goes out");
+	ms(50);
+	check(MIDICountOut() == out + 1, "as one note");
+	check(open(link_path, O_RDWR | O_NOCTTY | O_NONBLOCK) >= 0, "the serial device is free for others");
+	start_read(3);
+	SerialSetDevice(0, link_path);
+	ms(20);
+	check(!MIDIPortBridge[0] && !host_sends(note), "switched back: the MIDI port is gone");
+	m = settings();
+	check(cfgetospeed(&m) == 31250, "the cable runs at MIDI's speed");
+	say("xyz");
+	check(finish_read() == "xyz", "a read that began on MIDI completes on the cable");
+	start_read(3);
+	check(control(1) == noErr && !drv->read_pending, "KillIO works after switching");
+	drv->close();
+
+	check(drv->open(stop10 | data8 | baud9600) == noErr, "driver opens the port again");
+	SerialSetDevice(0, NULL);
+	unplug();
+	SerialSetDevice(0, link_path);
+	check(driver_send("lost"), "switched to a cable that isn't there: writes don't hang");
+	start_read(4);
+	plug_in();
+	ms(1100);
+	check(driver_send("found") && hear(5) == "found", "it works once it's plugged in");
+	say("here");
+	check(finish_read() == "here", "for a waiting read, too");
+	for (int i = 0; i < 40; i++) {
+		start_read(4);
+		SerialSetDevice(0, i & 1 ? link_path : NULL);
+		control(1);
+	}
+	check(!drv->read_pending && driver_send("ok") && hear(2) == "ok", "40 quick switches");
+	drv->close();
+
+	// The same with the chip
+	SerialSetDevice(0, midi.c_str());
+	chip_setup(0x84, 0x28, 0);
+	host_sends(note);
+	check(chip_hear(3) == note, "chip receives MIDI");
+	SerialSetDevice(0, link_path);
+	chip_send(inquiry);
+	check(hear(6) == inquiry, "switched to the cable: chip sends");
+	m = settings();
+	check(cfgetospeed(&m) == 31250, "at MIDI's speed");
+	say(reply);
+	check(chip_hear(17) == reply, "and receives");
+	SerialSetDevice(0, NULL);
+	chip_send("nowhere");
+	SerialSetDevice(0, midi.c_str());
+	host_sends(note);
+	check(chip_hear(3) == note, "and MIDI again");
+	SCCReset();
 
 	// VIA timer 1, set up the way Deluxe Music does it: 5 ms, free-running
 	const uint32 HW = 0xb000, VIA = HW + VIA_OFFSET;

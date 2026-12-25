@@ -21,6 +21,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let nameField = NSTextField()
     var prefs: PrefsFile
     var disks: [Disk] = []
+    var loadedPorts: [String: [String]] = [:]
 
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 640),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -228,7 +229,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         let communicationTab = grid([
             [label("Modem port:"), row([modemPopup, modemName])],
             [label("Printer port:"), row([printerPopup, printerName])],
-            [empty, note("A MIDI port appears in your Mac's MIDI apps under the name shown here. To connect it straight to a synthesizer or keyboard, use the MIDI menu while the old Mac is running. A USB serial adapter connects to a serial port instead, such as the one on some synthesizers or a modem. Plug it straight into your Mac: some lose data through a dock or hub.")],
+            [empty, note("A MIDI port appears in your Mac's MIDI apps under the name shown here. To connect it straight to a synthesizer or keyboard, use the MIDI menu while the old Mac is running, where you can also change what a port is. A USB serial adapter connects to a serial port instead, such as the one on some synthesizers or a modem. Plug it straight into your Mac: some lose data through a dock or hub.")],
             [label("Network:"), networkCheck],
             [empty, proxyCheck],
             [empty, note("Lets Netscape and other old browsers open today's sites. In the browser, set the HTTP proxy to 10.0.2.2, port 8765, then open http://beigebox/ to start. Secure sites work too: type http:// instead of https://.")],
@@ -258,7 +259,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         save.keyEquivalent = "\r"
         var bottom: [NSView] = []
         if running {
-            bottom.append(note("This Mac is running. Changes take effect the next time it starts."))
+            bottom.append(note("This Mac is running. Changes to its ports take effect right away, others the next time it starts."))
         }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -340,6 +341,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         }
         loadPort(prefs.value("seriala"), modemPopup, modemName)
         loadPort(prefs.value("serialb"), printerPopup, printerName)
+        loadedPorts = ["seriala": portValue(modemPopup, modemName), "serialb": portValue(printerPopup, printerName)]
         networkCheck.state = (prefs.value("ether") ?? "") == "slirp" ? .on : .off
         proxyCheck.state = (prefs.value("webproxy") ?? "true") == "false" ? .off : .on
         lowCheck.state = prefs.value("nolowlaunch") == "true" ? .off : .on
@@ -400,7 +402,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             alert("Check the ports to forward", "Write each one as two numbers, such as 8080:80, with commas between them.")
             return
         }
-        let modem = portValue(modemPopup, modemName), printer = portValue(printerPopup, printerName)
+        // Changed in the old Mac's MIDI menu while this window was open, but not here? Then that counts.
+        let saved = PrefsFile(path: prefsPath)
+        func port(_ key: String, _ popup: NSPopUpButton, _ name: NSTextField) -> [String] {
+            let v = portValue(popup, name)
+            return v == loadedPorts[key] && !saved.lines.isEmpty ? saved.values(key) : v
+        }
+        let modem = port("seriala", modemPopup, modemName), printer = port("serialb", printerPopup, printerName)
         if modem == printer, let port = modem.first, port.hasPrefix("/dev/") {
             tabs.selectTabViewItem(withIdentifier: "Communication")
             alert("Choose two different adapters", "The modem port and the printer port can\u{2019}t share one adapter. Turn one of them off, or choose MIDI for it.")
@@ -465,6 +473,10 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             alert("Could not save settings", error.localizedDescription)
             return
         }
+        // The old Mac connects its ports as they are now, if it's running (see beigebox_ui.mm)
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("io.github.brianpeat.beigebox.ports"), object: target?.prefsPath ?? prefsPath,
+            userInfo: nil, deliverImmediately: true)
         if machine != nil {
             finish(target)
             return

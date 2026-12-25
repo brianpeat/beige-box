@@ -399,7 +399,9 @@ plug it back in.
   **PC 31.25K**; the cable has to carry RTS and CTS as well as the data lines. The QSR
   rack has no switch: set I/O Mode (Global page 11) to **PC 31.25K**. Its MIDI jacks are off
   meanwhile.
-- A change of port takes effect after **Shut Down** and a new start; Restart isn't enough.
+- You can switch a port between MIDI, an adapter and off while the old Mac runs: in the
+  **MIDI** menu, or in the settings. It takes effect right away, even for a program that has
+  the port open, and is remembered. MIDI connections come back when the port is MIDI again.
 - Old programs that ask for the interface clock can be left at 1 MHz.
 
 ### Coherence (experimental)

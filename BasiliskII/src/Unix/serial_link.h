@@ -15,6 +15,9 @@
 #include <sys/types.h>
 #include <termios.h>
 
+#include <string>
+#include <vector>
+
 /*
  *  A SerialLink owns the host device (usually a USB serial adapter) behind one
  *  Mac port. Two parts of the emulator use it:
@@ -36,6 +39,18 @@ struct SerialLink;
 // Links for the two Mac serial ports (0 = modem, 1 = printer), or NULL
 extern SerialLink *SerialPortLink[2];
 
+// What a Mac port is connected to (in serial_unix.cpp), as in the prefs file: a device,
+// "midi" or "midi:<name>", or NULL if it's off. It can change while a program has it open.
+extern const char *SerialDevice(int port);
+extern void SerialSetDevice(int port, const char *device);
+
+// The USB serial adapters that are plugged in
+struct SerialAdapter {
+	std::string path;		// /dev/cu.usbserial-XXXX
+	std::string name;		// FT232R USB UART
+};
+extern std::vector<SerialAdapter> SerialAdapters(void);
+
 // 'device' is a path, or "usbserial" for any USB serial adapter
 extern SerialLink *SerialLinkCreate(const char *device);
 extern void SerialLinkDestroy(SerialLink *link);
@@ -47,6 +62,8 @@ extern void SerialLinkClose(SerialLink *link);
 // The driver is about to use the port. Returns true if the chip has used it
 // since, in which case the driver has to apply its line settings again.
 extern bool SerialLinkClaim(SerialLink *link);
+// Was the chip the last one to use the port?
+extern bool SerialLinkChipActive(SerialLink *link);
 // Write to the device (as write() does), or tell what was read from it. 'midi'
 // says that the port runs at MIDI's speed, so the bytes are watched.
 extern ssize_t SerialLinkWrite(SerialLink *link, int fd, const void *data, size_t len, bool midi);

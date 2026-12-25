@@ -439,7 +439,8 @@ void MIDIBridgeDestroy(MIDIBridge *b)
 	for (int i = 0; i < 2; i++)
 		if (MIDIPortBridge[i] == b)
 			MIDIPortBridge[i] = NULL;
-	// Not freed: CoreMIDI may still be in a callback that uses it. This only happens at quit.
+	// Not freed: CoreMIDI may still be in a callback that uses it. This only happens
+	// at quit, and when the user connects the port to something else.
 }
 
 

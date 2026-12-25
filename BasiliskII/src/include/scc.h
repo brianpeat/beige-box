@@ -33,6 +33,8 @@ const uint32 SCC_WINDOW = 16;
 extern void SCCInit(uint32 base_mac);
 extern void SCCExit(void);
 extern void SCCReset(void);
+// The Mac port (0 = modem, 1 = printer) is connected to something else now
+extern void SCCPortChanged(int port);
 
 // Register access from the CPU
 extern uint32 SCCRead(uint32 offset);

@@ -492,6 +492,17 @@ void SCCReset(void)
 	reg_pointer = 0;
 }
 
+void SCCPortChanged(int port)
+{
+	if (SCCBaseMac == 0)
+		return;
+	for (Channel &c : chan)
+		if (c.port == port) {
+			c.byte_time_ns = MIDI_BYTE_TIME_NS;		// Unless a serial device has another speed
+			update_line(c);
+		}
+}
+
 uint32 SCCRead(uint32 offset)
 {
 	int ch = (offset & 2) ? CHAN_A : CHAN_B;
