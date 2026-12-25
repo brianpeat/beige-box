@@ -3,9 +3,10 @@
 //                               start automatically; hold Option to skip that)
 //   beigebox --machine <folder> start the machine in that folder (its prefs file
 //                               is <folder>/prefs)
-//   beigebox --machine <folder> --open <Volume:Folder:Program>
+//   beigebox --machine <folder> --open <Volume:Folder:Program> [--disk <image>]
 //                               the same, and open a program in it. If the machine is
-//                               running already, the program opens there
+//                               running already, or another one that has the program's
+//                               disk image, the program opens there
 //   beigebox --config <prefs>   start Basilisk II with any prefs file
 //   beigebox --settings         open the launcher
 // Machines live in ~/Library/Application Support/Beige Box/Machines.
@@ -73,21 +74,73 @@ static void start_proxy(const char *dir, const char *prefs)
 	_exit(1);
 }
 
-static bool is_running(const char *prefs)
+static bool same_file(const char *a, const char *b)
+{
+	char x[PATH_MAX], y[PATH_MAX];
+	return strcmp(a, b) == 0 || (realpath(a, x) && realpath(b, y) && strcmp(x, y) == 0);
+}
+
+// The path of the disk image in a line of a prefs file, or NULL
+static const char *disk_line(char *line)
+{
+	line[strcspn(line, "\r\n")] = 0;
+	if (strncmp(line, "disk ", 5) != 0) return NULL;
+	return line[5] == '*' ? line + 6 : line + 5;		// Read-only
+}
+
+static bool has_disk(const char *prefs, const char *disk)
+{
+	FILE *f = fopen(prefs, "r");
+	if (!f) return false;
+	char line[PATH_MAX + 64];
+	bool found = false;
+	while (!found && fgets(line, sizeof(line), f)) {
+		const char *d = disk_line(line);
+		found = d && same_file(d, disk);
+	}
+	fclose(f);
+	return found;
+}
+
+// The disk that the machine starts from, or at least the first one
+static bool first_disk(const char *prefs, char *disk, size_t size)
+{
+	FILE *f = fopen(prefs, "r");
+	if (!f) return false;
+	char line[PATH_MAX + 64];
+	const char *d = NULL;
+	while (!d && fgets(line, sizeof(line), f)) d = disk_line(line);
+	if (d) snprintf(disk, size, "%s", d);
+	fclose(f);
+	return d != NULL;
+}
+
+// Find the running machine to open a program in: the one with this prefs file, or else one
+// that has the program's disk. Only one machine at a time can use a disk, so a second one
+// would start without it. Returns false if there's none.
+static bool find_running(const char *prefs, const char *disk, char *found, size_t size)
 {
 	setenv("LC_ALL", "en_US.UTF-8", 1);		// Or ps garbles names like Café
 	FILE *f = popen("/bin/ps -axww -o args=", "r");
 	if (!f) return false;
-	char line[4 * PATH_MAX], want[PATH_MAX + 64];
-	snprintf(want, sizeof(want), "/Contents/MacOS/BasiliskII --config %s", prefs);
-	bool found = false;
+	char line[4 * PATH_MAX];
+	const char *key = "/Contents/MacOS/BasiliskII --config ";
+	bool exact = false, other = false;
 	while (fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = 0;
-		const char *p = strstr(line, want);
-		if (p && (p[strlen(want)] == 0 || p[strlen(want)] == ' ')) found = true;
+		char *p = strstr(line, key);
+		if (!p || exact) continue;
+		p += strlen(key);
+		char *more = strstr(p, "/prefs --");
+		if (more) more[strlen("/prefs")] = 0;
+		exact = strcmp(p, prefs) == 0;
+		if (exact || (!other && disk[0] && has_disk(p, disk))) {
+			other = true;
+			snprintf(found, size, "%s", p);
+		}
 	}
 	pclose(f);
-	return found;
+	return exact || other;
 }
 
 // Ask a running machine to open a program (see listen_for_programs() in beigebox_ui.mm)
@@ -118,8 +171,11 @@ int main(int argc, char **argv)
 		char prefs[PATH_MAX];
 		snprintf(prefs, sizeof(prefs), "%s/prefs", argv[2]);
 		if (argc >= 5 && strcmp(argv[3], "--open") == 0) {
-			if (is_running(prefs)) {
-				send_open(prefs, argv[4]);
+			char disk[PATH_MAX] = "", running[PATH_MAX];
+			if (argc >= 7 && strcmp(argv[5], "--disk") == 0) snprintf(disk, sizeof(disk), "%s", argv[6]);
+			else first_disk(prefs, disk, sizeof(disk));
+			if (find_running(prefs, disk, running, sizeof(running))) {
+				send_open(running, argv[4]);
 				return 0;
 			}
 			setenv("BEIGEBOX_OPEN", argv[4], 1);

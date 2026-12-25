@@ -601,6 +601,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
             let v = try HFSVolume(path: path, allowSnapshot: true)
             let user = machineUsing(path)
             let b = DiskBrowser(volume: v, inUseBy: v.isSnapshot && user?.1 == true ? user?.0.name : nil)
+            b.openedFrom = selectedMachine?.name
             b.onClose = { [weak self, weak b] in self?.browsers.removeAll { $0 === b } }
             browsers.append(b)
             b.window.makeKeyAndOrderFront(nil)

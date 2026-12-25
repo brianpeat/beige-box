@@ -37,6 +37,8 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
     var buttons: [NSButton] = []
     var busy = false { didSet { updateState() } }
 
+    var openedFrom: String? = nil      // The machine that was selected in the launcher
+
     init(volume: HFSVolume, inUseBy: String?) {
         self.volume = volume
         self.inUseBy = inUseBy
@@ -445,7 +447,13 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
     @objc func makeMacApps() {
         let nodes = topSelectedNodes().filter { $0.entry?.type == "APPL" }
         let mine = volume.originalPath
-        guard !nodes.isEmpty, let m = Machine.all().first(where: { $0.prefs.values("disk").contains { ($0.hasPrefix("*") ? String($0.dropFirst()) : $0) == mine } }) else {
+        // Several machines can have the disk: the one that's running, or the one it was opened from
+        let users = Machine.all().filter { m in
+            m.prefs.values("disk").contains { sameFile($0.hasPrefix("*") ? String($0.dropFirst()) : $0, mine) }
+        }
+        let running = Machine.runningProcesses()
+        guard !nodes.isEmpty, let m = users.first(where: { running[$0.prefsPath] != nil })
+                ?? users.first(where: { $0.name == openedFrom }) ?? users.first else {
             let a = NSAlert()
             a.messageText = "This disk doesn\u{2019}t belong to a machine"
             a.informativeText = "Add it to one in the launcher first."
@@ -454,7 +462,7 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
         }
         run("Making Mac apps…") {
             var made: [URL] = []
-            for n in nodes { made.append(try makeMacApp(for: n.entry!, in: n.parentPath, on: self.volume, machine: m)) }
+            for n in nodes { made.append(try makeMacApp(for: n.entry!, in: n.parentPath, on: self.volume, machine: m, image: mine)) }
             DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting(made) }
         }
     }

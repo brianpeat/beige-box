@@ -244,7 +244,9 @@ supported. The browser uses hfsutils by Robert Leslie (GPL).
 
 Right-click a program in the disk browser and choose **Make Mac App**. It puts an app with
 the old program's icon in the Applications folder of your home folder, which you can keep in
-the Dock. Opening it starts the machine if it isn't running, and opens the program there.
+the Dock. Opening it starts the machine if it isn't running, and opens the program there. If
+several machines have the disk, the app is for the one that's running, or the one that was
+selected in the launcher; when another one has the disk open already, it opens there.
 
 The app only holds the icon and the program's place on the disk. If you move or rename the
 program, the disk or the machine, make a new one. The program opens through the old Mac's

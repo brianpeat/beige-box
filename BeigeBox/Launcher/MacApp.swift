@@ -160,7 +160,11 @@ private func writeIcon(_ icon: CGImage?, to url: URL) throws {
 
 private func shellQuoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-func makeMacApp(for e: HFSEntry, in dir: [Data], on volume: HFSVolume, machine: Machine,
+func sameFile(_ a: String, _ b: String) -> Bool {
+    (a as NSString).resolvingSymlinksInPath == (b as NSString).resolvingSymlinksInPath
+}
+
+func makeMacApp(for e: HFSEntry, in dir: [Data], on volume: HFSVolume, machine: Machine, image: String,
                 into folder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")) throws -> URL {
     let fm = FileManager.default
     let temp = fm.temporaryDirectory.appendingPathComponent("Beige Box App \(UUID().uuidString)")
@@ -200,7 +204,7 @@ func makeMacApp(for e: HFSEntry, in dir: [Data], on volume: HFSVolume, machine: 
     try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
         .write(to: contents.appendingPathComponent("Info.plist"))
 
-    let args = "--args --machine \(shellQuoted(machine.folder)) --open \(shellQuoted(path))"
+    let args = "--args --machine \(shellQuoted(machine.folder)) --open \(shellQuoted(path)) --disk \(shellQuoted(image))"
     let script = """
         #!/bin/sh
         # Opens \(name.filter { !$0.isNewline }) in Beige Box
