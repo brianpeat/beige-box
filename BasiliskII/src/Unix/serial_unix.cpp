@@ -648,16 +648,14 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 		case kSERDAssertDTR: {
 			if (protocol != serial)
 				return noErr;
-			unsigned int status = TIOCM_DTR;
-			ioctl(fd, TIOCMBIS, &status);
+			SerialLinkSetLines(fd, TIOCM_DTR, 0);
 			return noErr;
 		}
 
 		case kSERDNegateDTR: {
 			if (protocol != serial)
 				return noErr;
-			unsigned int status = TIOCM_DTR;
-			ioctl(fd, TIOCMBIC, &status);
+			SerialLinkSetLines(fd, 0, TIOCM_DTR);
 			return noErr;
 		}
 
@@ -673,16 +671,14 @@ int16 XSERDPort::control(uint32 pb, uint32 dce, uint16 code)
 		case kSERDAssertRTS: {
 			if (protocol != serial)
 				return noErr;
-			unsigned int status = TIOCM_RTS;
-			ioctl(fd, TIOCMBIS, &status);
+			SerialLinkSetLines(fd, TIOCM_RTS, 0);
 			return noErr;
 		}
 
 		case kSERDNegateRTS: {
 			if (protocol != serial)
 				return noErr;
-			unsigned int status = TIOCM_RTS;
-			ioctl(fd, TIOCMBIC, &status);
+			SerialLinkSetLines(fd, 0, TIOCM_RTS);
 			return noErr;
 		}
 
@@ -732,8 +728,7 @@ int16 XSERDPort::status(uint32 pb, uint32 dce, uint16 code)
 				WriteMacInt8(p + staDsrHold, 0);
 				WriteMacInt8(p + staModemStatus, dsrEvent | dcdEvent | ctsEvent);
 			} else {
-				unsigned int status;
-				ioctl(fd, TIOCMGET, &status);
+				const int status = SerialLinkGetLines(fd);
 				WriteMacInt8(p + staCtsHold, status & TIOCM_CTS ? 0 : 1);
 				WriteMacInt8(p + staDsrHold, status & TIOCM_DTR ? 0 : 1);
 				WriteMacInt8(p + staModemStatus,

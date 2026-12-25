@@ -5,7 +5,7 @@ import IOKit.serial
 // The USB serial adapters that are plugged in, for the modem and printer ports
 struct SerialAdapter {
     static let any = "usbserial"      // In the prefs file: whichever adapter is there
-    let path: String                  // /dev/cu.usbserial-XXXX
+    let path: String                  // /dev/cu.usbserial-XXXX, or keyspan:1
     let name: String                  // FT232R USB UART
 
     // One entry for each adapter. If two drivers made a port for the same one (Apple's and the
@@ -36,8 +36,26 @@ struct SerialAdapter {
             places[id] = found.count
             found.append(adapter)
         }
-        return found.sorted { $0.path < $1.path }
+        return found.sorted { $0.path < $1.path } + (keyspanPresent ? ["1", "2"].map(keyspan) : [])
     }
+
+    // Beige Box drives the Keyspan USA-28XG itself (keyspan_usb.cpp), so it has no /dev/cu.*
+    static func keyspan(_ port: String) -> SerialAdapter {
+        SerialAdapter(path: "keyspan:" + port, name: "Keyspan USA-28XG, Port " + port)
+    }
+
+    private static var keyspanPresent: Bool {
+        let match = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary
+        match["idVendor"] = 0x06cd
+        match["idProduct"] = 0x0135
+        let service = IOServiceGetMatchingService(mach_port_t(MACH_PORT_NULL), match)
+        guard service != 0 else { return false }
+        IOObjectRelease(service)
+        return true
+    }
+
+    // What to call it in a menu
+    var title: String { path.hasPrefix("/") ? "\(name) (\(SerialAdapter.shortPath(path)))" : name }
 
     // The part of the USB device that a port belongs to. Adapters with several ports have one each.
     private static func usbInterface(_ port: io_object_t) -> UInt64 {
@@ -75,9 +93,13 @@ func fillPortMenu(_ popup: NSPopUpButton, selected: String?) {
     }
     popup.selectItem(at: value == "midi" || value.hasPrefix("midi:") ? 0 : 1)
     add("Any USB serial adapter", SerialAdapter.any)
-    for a in adapters { add("\(a.name) (\(SerialAdapter.shortPath(a.path)))", a.path) }
+    for a in adapters { add(a.title, a.path) }
     // Keep a device that's unplugged now, or something typed into the file
     if popup.indexOfSelectedItem == 1 && !value.isEmpty {
+        if value.hasPrefix("keyspan:") {
+            add(SerialAdapter.keyspan(String(value.dropFirst(8))).name + " (not connected)", value)
+            return
+        }
         add(value.hasPrefix("/dev/") ? "\(SerialAdapter.shortPath(value)) (not connected)" : "Other: \(value)", value)
     }
 }

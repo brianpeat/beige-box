@@ -409,7 +409,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             return v == loadedPorts[key] && !saved.lines.isEmpty ? saved.values(key) : v
         }
         let modem = port("seriala", modemPopup, modemName), printer = port("serialb", printerPopup, printerName)
-        if modem == printer, let port = modem.first, port.hasPrefix("/dev/") {
+        if modem == printer, let port = modem.first, port.hasPrefix("/dev/") || port.hasPrefix("keyspan:") {
             tabs.selectTabViewItem(withIdentifier: "Communication")
             alert("Choose two different adapters", "The modem port and the printer port can\u{2019}t share one adapter. Turn one of them off, or choose MIDI for it.")
             return

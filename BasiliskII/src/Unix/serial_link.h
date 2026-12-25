@@ -46,7 +46,7 @@ extern void SerialSetDevice(int port, const char *device);
 
 // The USB serial adapters that are plugged in
 struct SerialAdapter {
-	std::string path;		// /dev/cu.usbserial-XXXX
+	std::string path;		// /dev/cu.usbserial-XXXX or keyspan:1 (keyspan_usb.h)
 	std::string name;		// FT232R USB UART
 };
 extern std::vector<SerialAdapter> SerialAdapters(void);
@@ -72,6 +72,9 @@ extern void SerialLinkDidRead(SerialLink *link, const void *data, size_t len, bo
 extern void SerialLinkSilence(SerialLink *link);
 // Apply line settings with any speed, such as MIDI's 31250 baud
 extern bool SerialLinkApply(int fd, struct termios *mode, unsigned baud);
+// Control lines (TIOCM_*)
+extern void SerialLinkSetLines(int fd, int on, int off);
+extern int SerialLinkGetLines(int fd);
 // Speed that the Mac meant by a slightly different one (9562 -> 9600)
 extern unsigned SerialLinkNearestBaud(unsigned baud);
 

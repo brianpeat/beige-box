@@ -955,7 +955,7 @@ enum { DEVICE_MENU = 2 };		// Next to MIDI_PLAYS_TO and MIDI_LISTENS_TO
 	__block bool listed = false;
 	void (^add)(NSString *, NSString *) = ^(NSString *title, NSString *device) {
 		const bool on = device ? [device isEqualToString:current] : current == nil;
-		const bool taken = [device hasPrefix:@"/dev/"] && [device isEqualToString:other];
+		const bool taken = device && !is_midi(device) && ![device isEqualToString:@"usbserial"] && [device isEqualToString:other];
 		if (taken)
 			title = [title stringByAppendingFormat:@" \u2014 used by the %@", port ? @"modem port" : @"printer port"];
 		NSMenuItem *i = [menu addItemWithTitle:title action:taken && !on ? nil : @selector(chooseDevice:) keyEquivalent:@""];
@@ -969,11 +969,13 @@ enum { DEVICE_MENU = 2 };		// Next to MIDI_PLAYS_TO and MIDI_LISTENS_TO
 	[menu addItem:[NSMenuItem separatorItem]];
 	add(@"Any USB Serial Adapter", @"usbserial");
 	for (const SerialAdapter &a : SerialAdapters())
-		add([NSString stringWithFormat:@"%s (%@)", a.name.c_str(),
+		add(a.path[0] != '/' ? @(a.name.c_str()) : [NSString stringWithFormat:@"%s (%@)", a.name.c_str(),
 			[@(a.path.c_str()) stringByReplacingOccurrencesOfString:@"/dev/cu." withString:@""]], @(a.path.c_str()));
 	if (!listed)
 		add([current hasPrefix:@"/dev/"]
 			? [[current stringByReplacingOccurrencesOfString:@"/dev/cu." withString:@""] stringByAppendingString:@" (not connected)"]
+			: [current hasPrefix:@"keyspan:"]
+			? [NSString stringWithFormat:@"Keyspan USA-28XG, Port %@ (not connected)", [current substringFromIndex:8]]
 			: current, current);
 }
 

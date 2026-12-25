@@ -65,7 +65,7 @@ Music programs also need a steady clock. Deluxe Music uses timer 1 of the Mac's 
 chip, which Basilisk II doesn't have, so its playback stopped at the first note. Beige
 Box emulates that timer (`BasiliskII/src/via.cpp`).
 
-A port can use a USB serial adapter instead (`BasiliskII/src/Unix/serial_link.cpp`).
+A port can use a USB serial adapter instead (`BasiliskII/src/Unix/serial_link.cpp`; `keyspan_usb.cpp` drives the Keyspan USA-28XG).
 Both the chip and the Serial Driver work with it, at the speed and format the Mac
 program sets, including MIDI's 31,250 baud.
 
@@ -396,6 +396,11 @@ plug it back in.
   port for it.
 - FTDI adapters are the safest choice; your Mac has the driver. Plug it straight into the
   Mac, since some lose data through a dock or hub.
+- The **Keyspan USA-28XG** (two round Mac ports) works although macOS has no driver for it:
+  Beige Box drives it itself, and lists its ports as **Keyspan USA-28XG, Port 1** and
+  **Port 2**. Both ports belong to one running machine at a time. It needs a crossed Mac
+  printer cable (pins 1-2, 3-5 and 6-8 swapped), not a straight extension cable. Works with
+  an Alesis QSR.
 - MIDI programs use 31,250 baud. That suits a synthesizer with a serial port at that
   speed. On an Alesis QS set the rear switch to **PC** and Global page 15 to
   **PC 31.25K**; the cable has to carry RTS and CTS as well as the data lines. The QSR
@@ -524,6 +529,7 @@ Basilisk II settings by hand.
 | `seriala midi:My Name` | Same, with a port name of your choice |
 | `seriala usbserial` | Modem port is any USB serial adapter that's plugged in |
 | `seriala /dev/cu.usbserial-XXXX` | Modem port is this serial device |
+| `seriala keyspan:1` | Modem port is port 1 of a Keyspan USA-28XG |
 | `sccemul false` | Turn off serial chip emulation (driver-only bridging) |
 | `alertvolume 25` | Volume of the alert sound in percent, if the old Mac has it at its maximum (100 = leave it alone) |
 | `soundoutput X-USB` | Name of the sound output to play through (`system` = the same as your Mac, whatever Beige Box's preferences say) |

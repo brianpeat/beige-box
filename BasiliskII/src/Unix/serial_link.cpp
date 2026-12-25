@@ -34,6 +34,7 @@
 #include <glob.h>
 #endif
 
+#include "keyspan_usb.h"
 #include "midi_monitor.h"
 #include "serial_link.h"
 
@@ -145,7 +146,8 @@ bool SerialLinkApply(int fd, struct termios *mode, unsigned baud)
 				// Not a real port (a pseudo-terminal): the speed is only a number
 				struct termios t = *mode;
 				cfsetspeed(&t, baud);
-				return tcsetattr(fd, TCSANOW, &t) == 0;
+				ok = tcsetattr(fd, TCSANOW, &t) == 0;
+				break;
 			}
 		}
 #else
@@ -155,7 +157,26 @@ bool SerialLinkApply(int fd, struct termios *mode, unsigned baud)
 	}
 	if (!ok)
 		fprintf(stderr, "Serial: could not set %u baud (%s)\n", baud, strerror(errno));
+	KeyspanSettingsChanged(fd);
 	return ok;
+}
+
+void SerialLinkSetLines(int fd, int on, int off)
+{
+	if (KeyspanSetLines(fd, on, off))
+		return;
+	if (on)
+		ioctl(fd, TIOCMBIS, &on);
+	if (off)
+		ioctl(fd, TIOCMBIC, &off);
+}
+
+int SerialLinkGetLines(int fd)
+{
+	int lines = 0;
+	if (!KeyspanGetLines(fd, &lines) && ioctl(fd, TIOCMGET, &lines) < 0)
+		return 0;
+	return lines;
 }
 
 static void apply_config(int fd, const SerialLinkConfig &c)
@@ -267,11 +288,17 @@ std::vector<SerialAdapter> SerialAdapters(void)
 			found.push_back({g.gl_pathv[i], "USB serial adapter"});
 	globfree(&g);
 #endif
+	if (KeyspanPresent()) {
+		found.push_back({"keyspan:1", "Keyspan USA-28XG, Port 1"});
+		found.push_back({"keyspan:2", "Keyspan USA-28XG, Port 2"});
+	}
 	return found;
 }
 
 static int open_device(const std::string &path)
 {
+	if (KeyspanIsPort(path.c_str()))
+		return KeyspanOpen(path.c_str());
 	int fd = open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return -1;
