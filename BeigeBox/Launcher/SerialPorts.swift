@@ -8,11 +8,15 @@ struct SerialAdapter {
     let path: String                  // /dev/cu.usbserial-XXXX
     let name: String                  // FT232R USB UART
 
-    static func connected() -> [SerialAdapter] {
+    // One entry for each adapter. If two drivers made a port for the same one (Apple's and the
+    // chip maker's), it's the port named after the adapter's serial number, unless the machine
+    // uses the other ('keeping').
+    static func connected(keeping: String = "") -> [SerialAdapter] {
         var it: io_iterator_t = 0
         guard IOServiceGetMatchingServices(mach_port_t(MACH_PORT_NULL), IOServiceMatching(kIOSerialBSDServiceValue), &it) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(it) }
         var found: [SerialAdapter] = []
+        var places: [UInt64: Int] = [:]      // USB interface -> index in found
         while case let port = IOIteratorNext(it), port != 0 {
             defer { IOObjectRelease(port) }
             func property(_ key: String, parents: Bool) -> Any? {
@@ -22,9 +26,33 @@ struct SerialAdapter {
             guard property("idVendor", parents: true) != nil,
                   let path = property(kIOCalloutDeviceKey, parents: false) as? String else { continue }
             let name = property("USB Product Name", parents: true) as? String
-            found.append(SerialAdapter(path: path, name: name?.trimmingCharacters(in: .whitespaces) ?? "USB serial adapter"))
+            let adapter = SerialAdapter(path: path, name: name?.trimmingCharacters(in: .whitespaces) ?? "USB serial adapter")
+            let id = usbInterface(port)
+            if id != 0, let i = places[id] {
+                let serial = property("USB Serial Number", parents: true) as? String ?? ""
+                if path == keeping || (found[i].path != keeping && !serial.isEmpty && path.hasSuffix(serial)) { found[i] = adapter }
+                continue
+            }
+            places[id] = found.count
+            found.append(adapter)
         }
         return found.sorted { $0.path < $1.path }
+    }
+
+    // The part of the USB device that a port belongs to. Adapters with several ports have one each.
+    private static func usbInterface(_ port: io_object_t) -> UInt64 {
+        var entry = port, id: UInt64 = 0
+        IOObjectRetain(entry)
+        while IOObjectConformsTo(entry, "IOUSBHostInterface") == 0 {
+            var parent: io_registry_entry_t = 0
+            let ok = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS
+            IOObjectRelease(entry)
+            if !ok { return 0 }
+            entry = parent
+        }
+        IORegistryEntryGetRegistryEntryID(entry, &id)
+        IOObjectRelease(entry)
+        return id
     }
 
     static func shortPath(_ path: String) -> String {
@@ -33,8 +61,9 @@ struct SerialAdapter {
 }
 
 // Fill a port's menu: MIDI, Off, then the adapters. 'selected' is the value from the prefs file.
-func fillPortMenu(_ popup: NSPopUpButton, selected: String?, adapters: [SerialAdapter] = SerialAdapter.connected()) {
+func fillPortMenu(_ popup: NSPopUpButton, selected: String?) {
     let value = selected ?? ""
+    let adapters = SerialAdapter.connected(keeping: value)
     popup.removeAllItems()
     popup.addItems(withTitles: ["MIDI", "Off"])
     popup.menu?.addItem(.separator())

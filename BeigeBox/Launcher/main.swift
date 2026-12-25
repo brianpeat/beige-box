@@ -338,6 +338,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         let now = Machine.runningProcesses()
         guard now != running else { return }
         running = now
+        showInDock(now.isEmpty)
         for t in tiles { if let m = t.machine { t.update(running: running[m.prefsPath] != nil) } }
     }
 
@@ -694,7 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var standalone: SettingsController?
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { launcher?.showWindow() }
+        if !flag || NSApp.activationPolicy() == .accessory { launcher?.showWindow() }
         return true
     }
 
@@ -772,22 +773,30 @@ func buildMenus(launcher: LauncherController?) {
     NSApp.mainMenu = menu
 }
 
+// A running machine has the Dock icon; the launcher only needs its own when there is none.
+// Without one its windows stay open, and Disks > Show Beige Box Launcher brings them back.
+func showInDock(_ show: Bool) {
+    let policy: NSApplication.ActivationPolicy = show ? .regular : .accessory
+    guard NSApp.activationPolicy() != policy else { return }
+    let active = NSApp.isActive
+    NSApp.setActivationPolicy(policy)
+    if active { NSApp.activate(ignoringOtherApps: true) }       // Or its windows go to the back
+}
+
 // MARK: - Main
 
 let args = CommandLine.arguments
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
-
 if args.count >= 2, args[1] == "--print-job" {
-    if args.count > 2, args[2] == "printer" { app.setActivationPolicy(.accessory) }
     buildMenus(launcher: nil)
     app.finishLaunching()
     PrintJob.main(Array(args.dropFirst(2)))
 }
 if args.count >= 2, !args[1].hasPrefix("-") {
     // Edit one prefs file (from a running Beige Box's Settings… or first-run setup)
+    showInDock(Machine.runningProcesses().isEmpty)
     var startApp: String? = nil
     if let i = args.firstIndex(of: "--start"), i + 1 < args.count { startApp = args[i + 1] }
     buildMenus(launcher: nil)
@@ -812,6 +821,7 @@ if args.count >= 2, !args[1].hasPrefix("-") {
         m.start { _ in exit(0) }
         app.run()
     }
+    showInDock(Machine.runningProcesses().isEmpty)
     let launcher = LauncherController()
     delegate.launcher = launcher
     buildMenus(launcher: launcher)

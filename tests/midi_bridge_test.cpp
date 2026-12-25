@@ -2,9 +2,9 @@
  *  midi_bridge_test.cpp - Tests for the CoreMIDI serial port bridge (macOS)
  *
  *  Build and run from macemu/:
- *    clang++ -std=c++17 -IBasiliskII/src/MacOSX tests/midi_bridge_test.cpp \
- *      BasiliskII/src/MacOSX/midi_coremidi.cpp -framework CoreMIDI \
- *      -framework CoreFoundation -o /tmp/midi_bridge_test && /tmp/midi_bridge_test
+ *    clang++ -std=c++17 -IBasiliskII/src/MacOSX -IBasiliskII/src/Unix tests/midi_bridge_test.cpp \
+ *      BasiliskII/src/MacOSX/midi_coremidi.cpp BasiliskII/src/Unix/midi_monitor.cpp \
+ *      -framework CoreMIDI -framework CoreFoundation -o /tmp/midi_bridge_test && /tmp/midi_bridge_test
  *
  *  Other apps that probe new MIDI ports (e.g. a DAW looking for control
  *  surfaces) may send extra bytes to the test port; the tests allow for that.
@@ -105,6 +105,67 @@ int main() {
 	fd = MIDIBridgeAttach(b);
 	CHECK(fd >= 0, "re-attach after Mac closes and reopens port");
 	close(fd);
+
+	// Straight to other host ports: stand-ins for a synthesizer
+	MIDIBridgeDetach(b);
+	auto pause = [](int us) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, us / 1e6, false); };	// CoreMIDI tells about new devices here
+	MIDIEndpointRef synth_in = 0, synth_out = 0;
+	static std::vector<unsigned char> synth_rx;
+	MIDIReadProc synth_read = [](const MIDIPacketList *l, void *, void *) {
+		const MIDIPacket *p = &l->packet[0];
+		for (UInt32 i = 0; i < l->numPackets; i++) { synth_rx.insert(synth_rx.end(), p->data, p->data + p->length); p = MIDIPacketNext(p); }
+	};
+	auto plug = [&](int id) {
+		MIDIDestinationCreate(c, CFSTR("BB Test Synth"), synth_read, NULL, &synth_in);
+		MIDISourceCreate(c, CFSTR("BB Test Synth"), &synth_out);
+		MIDIObjectSetIntegerProperty(synth_in, kMIDIPropertyUniqueID, id);
+		MIDIObjectSetIntegerProperty(synth_out, kMIDIPropertyUniqueID, id + 1);
+		pause(500000);
+	};
+	auto unplug = [&]() { MIDIEndpointDispose(synth_in); MIDIEndpointDispose(synth_out); pause(500000); };
+	auto port = [&](int d) {
+		MIDIHostPort none = {0, "", false, false};
+		for (auto &p : MIDIBridgeHostPorts(b, d)) if (p.name == "BB Test Synth") none = p;
+		return none;
+	};
+	const unsigned char on[] = {0x90, 0x3C, 0x64};
+	auto plays = [&]() { synth_rx.clear(); MIDIBridgeSend(b, on, 3); pause(200000); return synth_rx == std::vector<unsigned char>(on, on + 3); };
+	auto listens = [&]() {
+		MIDIBridgeFlushReceive(b);
+		pk = MIDIPacketListInit(pl); MIDIPacketListAdd(pl, sizeof(pbuf), pk, 0, 3, note);
+		MIDIReceived(synth_out, pl); pause(200000);
+		std::vector<unsigned char> v; unsigned char x; while (MIDIBridgeReceive(b, &x)) v.push_back(x);
+		return std::search(v.begin(), v.end(), note, note + 3) != v.end();
+	};
+	plug(771001);
+	bool own = false;
+	for (int d = 0; d < 2; d++) for (auto &p : MIDIBridgeHostPorts(b, d)) own |= p.name == "Midi Mac Test Port";
+	CHECK(!own, "own ports aren't offered");
+	CHECK(port(MIDI_PLAYS_TO).present && !port(MIDI_PLAYS_TO).connected && !plays() && !listens(), "listed, not connected at first");
+	MIDIBridgeConnect(b, MIDI_PLAYS_TO, 771001, "BB Test Synth", true);
+	CHECK(plays() && !listens() && port(MIDI_PLAYS_TO).connected, "plays to it, and only that");
+	MIDIBridgeConnect(b, MIDI_LISTENS_TO, 771002, "BB Test Synth", true);
+	MIDIBridgeConnect(b, MIDI_LISTENS_TO, 771002, "BB Test Synth", true);
+	CHECK(listens() && plays(), "listens to it too");
+	host_rx.clear(); MIDIBridgeSend(b, on, 3); pause(200000);
+	CHECK(host_rx.size() == 3, "the virtual port still works next to it");
+	std::vector<unsigned char> dump_out = {0xF0}; for (int i = 0; i < 9000; i++) dump_out.push_back(i % 127); dump_out.push_back(0xF7);
+	synth_rx.clear(); MIDIBridgeSend(b, dump_out.data(), (int)dump_out.size()); pause(400000);
+	CHECK(synth_rx == dump_out, "long system exclusive arrives whole");
+	unplug();
+	CHECK(!port(MIDI_PLAYS_TO).present && port(MIDI_PLAYS_TO).connected, "unplugged: remembered");
+	MIDIBridgeSend(b, on, 3);
+	plug(771001);
+	CHECK(plays() && listens(), "works again when it's back");
+	unplug(); plug(881001);
+	CHECK(plays() && listens(), "found by its name when the ID is new");
+	synth_rx.clear();
+	MIDIBridgeConnect(b, MIDI_PLAYS_TO, 881001, "BB Test Synth", false); pause(200000);
+	CHECK(synth_rx.size() == 96 && synth_rx[3] == 0xB0 && synth_rx[4] == 123, "notes end when it's disconnected");
+	MIDIBridgeConnect(b, MIDI_LISTENS_TO, 881002, "BB Test Synth", false);
+	CHECK(!plays() && !listens() && !port(0).connected && !port(1).connected, "disconnected");
+	unplug();
+
 	MIDIBridgeDestroy(b);
 	usleep(200000);
 	CHECK(find(true, "Midi Mac Test Port") == 0, "ports removed on destroy");

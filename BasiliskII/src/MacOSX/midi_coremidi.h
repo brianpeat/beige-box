@@ -12,6 +12,9 @@
 #ifndef MIDI_COREMIDI_H
 #define MIDI_COREMIDI_H
 
+#include <string>
+#include <vector>
+
 /*
  *  A MIDIBridge owns one CoreMIDI virtual source and one virtual destination,
  *  both named after the emulated port (e.g. "Midi Mac Modem Port").
@@ -57,6 +60,30 @@ extern bool MIDIBridgeReceive(MIDIBridge *bridge, unsigned char *byte);
 extern void MIDIBridgeFlushReceive(MIDIBridge *bridge);
 // Called (on a CoreMIDI thread) whenever bytes are queued for MIDIBridgeReceive.
 extern void MIDIBridgeSetReceiveNotify(void (*notify)(void));
+
+/*
+ *  Connections straight to the host's other MIDI ports (interfaces, keyboards, other
+ *  apps), so that no other app has to route the virtual ports. They work next to those.
+ *  A connection stays when the device is unplugged, and works again when it's back.
+ */
+
+enum {
+	MIDI_PLAYS_TO,				// The Mac's MIDI goes to this host port
+	MIDI_LISTENS_TO				// The Mac gets this host port's MIDI
+};
+
+struct MIDIHostPort {
+	int id;						// CoreMIDI's unique ID
+	std::string name;			// As shown in other MIDI apps (UTF-8)
+	bool present;				// false: it's connected, but unplugged now
+	bool connected;
+};
+
+// The host's ports, without Beige Box's own, then the connected ones that aren't there
+extern std::vector<MIDIHostPort> MIDIBridgeHostPorts(MIDIBridge *bridge, int direction);
+// The port is found by its ID, or by its name if there's none with that ID
+extern void MIDIBridgeConnect(MIDIBridge *bridge, int direction, int id, const char *name, bool on);
+extern const char *MIDIBridgeName(MIDIBridge *bridge);
 
 // Bridges for the two Mac serial ports (0 = modem, 1 = printer), or NULL.
 extern MIDIBridge *MIDIPortBridge[2];

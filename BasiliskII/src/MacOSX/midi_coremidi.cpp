@@ -10,7 +10,11 @@
  */
 
 #include <atomic>
+#include <mutex>
+#include <string>
+#include <vector>
 #include <CoreMIDI/CoreMIDI.h>
+#include <dispatch/dispatch.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <sys/socket.h>
@@ -146,11 +150,26 @@ void MIDIStreamParserFeed(MIDIStreamParser *p, const unsigned char *data, int le
  *  CoreMIDI bridge
  */
 
+// A host port that's connected to a bridge
+struct HostLink {
+	SInt32 id;
+	std::string name;
+	MIDIEndpointRef endpoint;		// 0 while it isn't there
+};
+
+struct HostLinks {
+	std::mutex lock;
+	std::vector<HostLink> links[2];	// MIDI_PLAYS_TO, MIDI_LISTENS_TO
+	MIDIPortRef out, in;
+	HostLinks() : out(0), in(0) {}
+};
+
 struct MIDIBridge {
 	char name[128];
 	MIDIMonitor *monitor;			// For the traffic lights and Panic
 	MIDIEndpointRef source;			// Mac -> host
 	MIDIEndpointRef destination;	// host -> Mac
+	HostLinks *host;				// Ports it's connected to without another app's help
 
 	pthread_mutex_t lock;			// Guards host_fd for the CoreMIDI callback
 	int host_fd;					// Bridge side of the socket pair (-1 = detached)
@@ -179,11 +198,29 @@ void MIDIBridgeSetReceiveNotify(void (*notify)(void))
 static MIDIClientRef midi_client = 0;
 static pthread_mutex_t client_lock = PTHREAD_MUTEX_INITIALIZER;
 
+static std::mutex bridges_lock;
+static std::vector<MIDIBridge *> bridges;
+static void refresh_links(MIDIBridge *b);
+
+// Devices came or went. Not on CoreMIDI's own thread: this calls it back
+static void setup_changed(void)
+{
+	static dispatch_queue_t queue = dispatch_queue_create("beigebox.midi", NULL);
+	dispatch_async(queue, ^{
+		std::lock_guard<std::mutex> guard(bridges_lock);
+		for (MIDIBridge *b : bridges)
+			refresh_links(b);
+	});
+}
+
 static bool ensure_client(void)
 {
 	pthread_mutex_lock(&client_lock);
 	if (midi_client == 0) {
-		OSStatus err = MIDIClientCreate(CFSTR("Beige Box"), NULL, NULL, &midi_client);
+		OSStatus err = MIDIClientCreateWithBlock(CFSTR("Beige Box"), &midi_client, ^(const MIDINotification *n) {
+			if (n->messageID == kMIDIMsgSetupChanged || n->messageID == kMIDIMsgPropertyChanged)
+				setup_changed();
+		});
 		if (err != noErr) {
 			fprintf(stderr, "MIDI: could not create CoreMIDI client (%d)\n", (int)err);
 			midi_client = 0;
@@ -270,8 +307,16 @@ struct EmitContext {
 
 static void emit_flush(EmitContext *e)
 {
-	if (e->list->numPackets > 0)
-		MIDIReceived(e->bridge->source, e->list);
+	if (e->list->numPackets > 0) {
+		HostLinks *h = e->bridge->host;
+		{
+			std::lock_guard<std::mutex> guard(h->lock);
+			for (const HostLink &l : h->links[MIDI_PLAYS_TO])
+				if (l.endpoint)
+					MIDISend(h->out, l.endpoint, e->list);
+		}
+		MIDIReceived(e->bridge->source, e->list);		// Marks the list as sent, so it's last
+	}
 	e->pkt = MIDIPacketListInit(e->list);
 }
 
@@ -332,6 +377,7 @@ MIDIBridge *MIDIBridgeCreate(const char *name)
 	strlcpy(b->name, name, sizeof(b->name));
 	b->host_fd = -1;
 	b->monitor = MIDIMonitorCreate();
+	b->host = new HostLinks;
 	pthread_mutex_init(&b->lock, NULL);
 	pthread_mutex_init(&b->direct_lock, NULL);
 	MIDIStreamParserReset(&b->parser);
@@ -342,6 +388,10 @@ MIDIBridge *MIDIBridgeCreate(const char *name)
 	if (err == noErr)
 		err = MIDIDestinationCreate(midi_client, cfname, destination_read, b, &b->destination);
 	CFRelease(cfname);
+	if (err == noErr)
+		err = MIDIOutputPortCreate(midi_client, CFSTR("Out"), &b->host->out);
+	if (err == noErr)
+		err = MIDIInputPortCreate(midi_client, CFSTR("In"), destination_read, b, &b->host->in);
 	if (err != noErr) {
 		fprintf(stderr, "MIDI: could not create virtual ports \"%s\" (%d)\n", name, (int)err);
 		MIDIBridgeDestroy(b);
@@ -354,6 +404,10 @@ MIDIBridge *MIDIBridgeCreate(const char *name)
 	MIDIObjectSetStringProperty(b->source, kMIDIPropertyManufacturer, CFSTR("Midi Mac"));
 	MIDIObjectSetStringProperty(b->destination, kMIDIPropertyManufacturer, CFSTR("Midi Mac"));
 
+	{
+		std::lock_guard<std::mutex> guard(bridges_lock);
+		bridges.push_back(b);
+	}
 	printf("MIDI: created virtual ports \"%s\"\n", name);
 	return b;
 }
@@ -362,7 +416,22 @@ void MIDIBridgeDestroy(MIDIBridge *b)
 {
 	if (b == NULL)
 		return;
+	{
+		std::lock_guard<std::mutex> guard(bridges_lock);
+		for (size_t i = 0; i < bridges.size(); i++)
+			if (bridges[i] == b)
+				bridges.erase(bridges.begin() + i--);
+	}
 	MIDIBridgeDetach(b);
+	{
+		std::lock_guard<std::mutex> guard(b->host->lock);
+		b->host->links[MIDI_PLAYS_TO].clear();
+		b->host->links[MIDI_LISTENS_TO].clear();
+	}
+	if (b->host->in)
+		MIDIPortDispose(b->host->in);
+	if (b->host->out)
+		MIDIPortDispose(b->host->out);
 	if (b->destination)
 		MIDIEndpointDispose(b->destination);
 	if (b->source)
@@ -372,6 +441,157 @@ void MIDIBridgeDestroy(MIDIBridge *b)
 			MIDIPortBridge[i] = NULL;
 	// Not freed: CoreMIDI may still be in a callback that uses it. This only happens at quit.
 }
+
+
+/*
+ *  Connections to other host ports
+ */
+
+static std::string midi_string(MIDIObjectRef o, CFStringRef property)
+{
+	CFStringRef s = NULL;
+	char buf[256] = "";
+	if (MIDIObjectGetStringProperty(o, property, &s) == noErr && s) {
+		CFStringGetCString(s, buf, sizeof(buf), kCFStringEncodingUTF8);
+		CFRelease(s);
+	}
+	return buf;
+}
+
+struct HostEndpoint {
+	MIDIEndpointRef endpoint;
+	SInt32 id;
+	std::string name;
+};
+
+static std::vector<HostEndpoint> host_endpoints(int direction)
+{
+	std::vector<HostEndpoint> v;
+	const bool sources = direction == MIDI_LISTENS_TO;
+	const ItemCount n = sources ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations();
+	for (ItemCount i = 0; i < n; i++) {
+		HostEndpoint e;
+		e.endpoint = sources ? MIDIGetSource(i) : MIDIGetDestination(i);
+		SInt32 offline = 0;
+		e.id = 0;
+		if (e.endpoint == 0 || (MIDIObjectGetIntegerProperty(e.endpoint, kMIDIPropertyOffline, &offline) == noErr && offline))
+			continue;
+		if (midi_string(e.endpoint, kMIDIPropertyManufacturer) == "Midi Mac")
+			continue;		// Ours, or those of another machine
+		MIDIObjectGetIntegerProperty(e.endpoint, kMIDIPropertyUniqueID, &e.id);
+		e.name = midi_string(e.endpoint, kMIDIPropertyDisplayName);
+		v.push_back(e);
+	}
+	return v;
+}
+
+static MIDIEndpointRef find_endpoint(const std::vector<HostEndpoint> &v, const HostLink &l)
+{
+	for (const HostEndpoint &e : v)
+		if (e.id == l.id)
+			return e.endpoint;
+	for (const HostEndpoint &e : v)
+		if (e.name == l.name)
+			return e.endpoint;
+	return 0;
+}
+
+static void refresh_links(MIDIBridge *b)
+{
+	HostLinks *h = b->host;
+	for (int d = 0; d < 2; d++) {
+		const std::vector<HostEndpoint> v = host_endpoints(d);
+		std::lock_guard<std::mutex> guard(h->lock);
+		for (HostLink &l : h->links[d]) {
+			const MIDIEndpointRef e = find_endpoint(v, l);
+			if (e == l.endpoint)
+				continue;
+			if (d == MIDI_LISTENS_TO) {
+				if (l.endpoint)
+					MIDIPortDisconnectSource(h->in, l.endpoint);
+				if (e)
+					MIDIPortConnectSource(h->in, e, NULL);
+			}
+			l.endpoint = e;
+		}
+	}
+}
+
+// Nobody else will end the notes that it still plays
+static void quiet_endpoint(MIDIPortRef out, MIDIEndpointRef endpoint)
+{
+	Byte buffer[1024];
+	MIDIPacketList *list = (MIDIPacketList *)buffer;
+	MIDIPacket *p = MIDIPacketListInit(list);
+	for (int c = 0; c < 16 && p; c++) {
+		const Byte msg[] = {Byte(0xb0 | c), 64, 0, Byte(0xb0 | c), 123, 0};		// Pedal up, all notes off
+		p = MIDIPacketListAdd(list, sizeof(buffer), p, 0, sizeof(msg), msg);
+	}
+	if (p)
+		MIDISend(out, endpoint, list);
+}
+
+const char *MIDIBridgeName(MIDIBridge *b)
+{
+	return b ? b->name : "";
+}
+
+std::vector<MIDIHostPort> MIDIBridgeHostPorts(MIDIBridge *b, int direction)
+{
+	std::vector<MIDIHostPort> ports;
+	if (b == NULL)
+		return ports;
+	const std::vector<HostEndpoint> v = host_endpoints(direction);
+	std::lock_guard<std::mutex> guard(b->host->lock);
+	const std::vector<HostLink> &links = b->host->links[direction];
+	for (const HostEndpoint &e : v) {
+		MIDIHostPort p = {e.id, e.name, true, false};
+		for (const HostLink &l : links)
+			p.connected |= l.endpoint == e.endpoint;
+		ports.push_back(p);
+	}
+	for (const HostLink &l : links)
+		if (l.endpoint == 0) {
+			MIDIHostPort p = {l.id, l.name, false, true};
+			ports.push_back(p);
+		}
+	return ports;
+}
+
+void MIDIBridgeConnect(MIDIBridge *b, int direction, int id, const char *name, bool on)
+{
+	if (b == NULL)
+		return;
+	{
+		std::lock_guard<std::mutex> guard(b->host->lock);
+		std::vector<HostLink> &links = b->host->links[direction];
+		// One that was found by its name has another ID now
+		for (size_t i = 0; i < links.size(); ) {
+			SInt32 now = links[i].id;
+			if (links[i].endpoint)
+				MIDIObjectGetIntegerProperty(links[i].endpoint, kMIDIPropertyUniqueID, &now);
+			if (links[i].id != id && now != id) {
+				i++;
+				continue;
+			}
+			if (on)
+				return;		// It's there already
+			if (links[i].endpoint) {
+				if (direction == MIDI_LISTENS_TO)
+					MIDIPortDisconnectSource(b->host->in, links[i].endpoint);
+				else if (MIDIMonitorUsed(b->monitor))
+					quiet_endpoint(b->host->out, links[i].endpoint);
+			}
+			links.erase(links.begin() + i);
+		}
+		if (!on)
+			return;
+		HostLink l = {id, name, 0};
+		links.push_back(l);
+	}
+	refresh_links(b);
+}
+
 
 int MIDIBridgeAttach(MIDIBridge *b)
 {

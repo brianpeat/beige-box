@@ -41,7 +41,9 @@ SET="$APP/Contents/Resources/Beige Box Launcher.app"
 mkdir -p "$SET/Contents/MacOS" "$SET/Contents/Resources/hfsutils"
 swift_build "$SET/Contents/MacOS/Beige Box Launcher" "$ROOT"/BeigeBox/Launcher/*.swift
 clang++ -std=c++17 -O2 $CFLAGS_ARCH -o "$SET/Contents/Resources/beigebox-image" "$ROOT/BeigeBox/ImageTool/main.cpp"
-swift_build "$APP/Contents/MacOS/beigebox-proxy" "$ROOT/BeigeBox/Proxy/main.swift"
+# Not in MacOS: there, macOS takes it for Beige Box itself and gives it a Dock icon
+mkdir -p "$APP/Contents/Helpers"
+swift_build "$APP/Contents/Helpers/beigebox-proxy" "$ROOT/BeigeBox/Proxy/main.swift"
 cp "$ROOT/BeigeBox/Launcher/Info.plist" "$SET/Contents/Info.plist"
 cp "$ROOT/BeigeBox/Icon/Assets.car" "$ROOT/BeigeBox/Icon/AppIcon.icns" "$SET/Contents/Resources/"
 # hfsutils (GPL, Robert Leslie) lets the disk browser read and write HFS images
@@ -67,7 +69,7 @@ find "$SET/Contents/Resources/hfsutils" -type f -perm -u+x | while read -r f; do
 sign "$SET/Contents/Resources/beigebox-image"
 sign "$APP/Contents/MacOS/BasiliskII"
 if [ -n "$LIBS" ]; then for f in "$APP"/Contents/Frameworks/*.dylib; do sign "$f"; done; fi
-sign "$APP/Contents/MacOS/beigebox-proxy"
+sign "$APP/Contents/Helpers/beigebox-proxy"
 sign "$SET"
 sign "$APP"
 codesign --verify --deep --strict "$APP"

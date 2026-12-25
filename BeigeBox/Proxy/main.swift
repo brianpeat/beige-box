@@ -759,7 +759,6 @@ func handle(_ fd: Int32) {
 // MARK: - Main
 
 signal(SIGPIPE, SIG_IGN)
-_ = NSApplication.shared   // AppKit image decoding (SVG) without a UI
 
 let listener = socket(AF_INET, SOCK_STREAM, 0)
 guard listener >= 0 else { exit(1) }

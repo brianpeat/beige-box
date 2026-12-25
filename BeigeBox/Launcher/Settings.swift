@@ -228,7 +228,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         let communicationTab = grid([
             [label("Modem port:"), row([modemPopup, modemName])],
             [label("Printer port:"), row([printerPopup, printerName])],
-            [empty, note("A MIDI port appears in your Mac's MIDI apps under the name shown here. A USB serial adapter connects real hardware instead, such as a synthesizer or a modem. Plug it straight into your Mac: some lose data through a dock or hub.")],
+            [empty, note("A MIDI port appears in your Mac's MIDI apps under the name shown here. To connect it straight to a synthesizer or keyboard, use the MIDI menu while the old Mac is running. A USB serial adapter connects to a serial port instead, such as the one on some synthesizers or a modem. Plug it straight into your Mac: some lose data through a dock or hub.")],
             [label("Network:"), networkCheck],
             [empty, proxyCheck],
             [empty, note("Lets Netscape and other old browsers open today's sites. In the browser, set the HTTP proxy to 10.0.2.2, port 8765, then open http://beigebox/ to start. Secure sites work too: type http:// instead of https://.")],

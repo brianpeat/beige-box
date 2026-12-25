@@ -36,7 +36,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | System 7.6.1 (stock install) | Works |
 | System 7.5.x | Works |
 | Shared folder with the host (`extfs`) | Works on System 7.6 and later (needs File System Manager 1.2); open windows update on their own |
-| Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, Disk Copy and ShrinkWrap .img, modern .dmg) |
+| Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, Disk Copy .img and .dc42, ShrinkWrap .img, modern .dmg, 400K MFS disks from 1984-86; not .moof or .a2r); up to four at a time |
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
 | Resizing the window resizes the old Mac's screen | Works (tested wider and narrower in the Finder) |
@@ -159,6 +159,9 @@ ports and so on. From the launcher you can:
 starting one machine straight away. Hold Option while opening Beige Box to get the
 launcher anyway. While a machine is running, choose **Disks > Show Beige Box
 Launcher** to get back to it.
+
+While a machine is running, the launcher has no Dock icon or menu bar of its own, so the Dock
+shows one icon for each running Mac. Its window stays open.
 
 To change a running machine's settings, choose **Beige Box > Settings…**
 (Command-comma) or click the gear in its title bar. Changes take effect the next
@@ -387,6 +390,8 @@ first one that is free, so you can choose it before you plug one in. Beige Box u
 adapter only while a Mac program uses the port, and finds it again if you unplug it and
 plug it back in.
 
+- An adapter is listed once, even if two drivers (Apple's and the chip maker's) each made a
+  port for it.
 - FTDI adapters are the safest choice; your Mac has the driver. Plug it straight into the
   Mac, since some lose data through a dock or hub.
 - MIDI programs use 31,250 baud. That suits a synthesizer with a serial port at that
@@ -432,13 +437,20 @@ in the "rootless" and chroma key modes of
 [zydeco's](https://github.com/zydeco/macemu/tree/rootless) and kanjitalk755's
 versions of Basilisk II.
 
-In your MIDI software, choose the modem or printer port. In your modern MIDI apps,
-connect to **Midi Mac Modem Port** or **Midi Mac Printer Port**.
+In your old MIDI software, choose the modem or printer port. Then connect that port:
+
+- **To a synthesizer, keyboard or MIDI interface:** in the **MIDI** menu, tick it under
+  **Plays To**, **Listens To**, or both (a patch editor or librarian needs both). You can
+  tick several, and change them while the old Mac runs. Each machine remembers its own, in
+  `midi.plist` in its folder. A device that's unplugged works again when it's back.
+- **To a modern MIDI app:** in that app, connect to **Midi Mac Modem Port** or **Midi Mac
+  Printer Port**. These also work next to the MIDI menu. If a routing app already passes one
+  of them on to the same synthesizer, turn that off, or every note plays twice.
 
 Once the old Mac uses MIDI, the title bar shows an **IN** and an **OUT** light and a
 **Panic** button. Panic turns off every note on every channel. Beige Box sends that itself,
 so it also works when the old Mac has crashed. It doesn't stop a song that is playing. In
-Coherence the lights are in the menu bar; click them to panic. **View > MIDI Panic** does
+Coherence the lights are in the menu bar; click them to panic. **MIDI > Panic** does
 the same. The lights ignore MIDI clock and active sensing, which would keep them on.
 
 ### Menus that stay open

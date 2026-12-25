@@ -182,7 +182,30 @@ static void apply_config(int fd, const SerialLinkConfig &c)
  *  Finding and opening the device
  */
 
-// Paths of the USB serial adapters that are plugged in
+#ifdef __APPLE__
+// The part of the USB device that a port belongs to, 0 = unknown. Adapters with several
+// ports have one each.
+static uint64_t usb_interface(io_object_t port)
+{
+	io_registry_entry_t entry = port, parent;
+	uint64_t id = 0;
+	IOObjectRetain(entry);
+	while (!IOObjectConformsTo(entry, "IOUSBHostInterface")) {
+		kern_return_t err = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent);
+		IOObjectRelease(entry);
+		if (err != KERN_SUCCESS)
+			return 0;
+		entry = parent;
+	}
+	IORegistryEntryGetRegistryEntryID(entry, &id);
+	IOObjectRelease(entry);
+	return id;
+}
+#endif
+
+// Paths of the USB serial adapters that are plugged in. Two drivers can make a port for the
+// same adapter (Apple's and the chip maker's): only the one named after its serial number
+// counts, or the Mac's two ports could end up on one cable. The launcher does the same.
 static std::vector<std::string> usb_adapters(void)
 {
 	std::vector<std::string> found;
@@ -191,6 +214,7 @@ static std::vector<std::string> usb_adapters(void)
 	if (IOServiceGetMatchingServices(MACH_PORT_NULL,
 	                                 IOServiceMatching(kIOSerialBSDServiceValue), &it) != KERN_SUCCESS)
 		return found;
+	std::vector<uint64_t> places;
 	io_object_t port;
 	while ((port = IOIteratorNext(it))) {
 		CFTypeRef usb = IORegistryEntrySearchCFProperty(port, kIOServicePlane, CFSTR("idVendor"), NULL,
@@ -199,7 +223,28 @@ static std::vector<std::string> usb_adapters(void)
 		char buf[1024];
 		if (usb && path && CFGetTypeID(path) == CFStringGetTypeID()
 		 && CFStringGetCString((CFStringRef)path, buf, sizeof(buf), kCFStringEncodingUTF8))
-			found.push_back(buf);
+		{
+			std::string p = buf;
+			uint64_t place = usb_interface(port);
+			size_t i = 0;
+			while (i < places.size() && (place == 0 || places[i] != place))
+				i++;
+			if (i == places.size()) {
+				found.push_back(p);
+				places.push_back(place);
+			} else {
+				CFTypeRef serial = IORegistryEntrySearchCFProperty(port, kIOServicePlane, CFSTR("USB Serial Number"),
+					NULL, kIORegistryIterateRecursively | kIORegistryIterateParents);
+				if (serial && CFGetTypeID(serial) == CFStringGetTypeID()
+				 && CFStringGetCString((CFStringRef)serial, buf, sizeof(buf), kCFStringEncodingUTF8)) {
+					std::string s = buf;
+					if (!s.empty() && p.size() > s.size() && p.compare(p.size() - s.size(), s.size(), s) == 0)
+						found[i] = p;
+				}
+				if (serial)
+					CFRelease(serial);
+			}
+		}
 		if (usb)
 			CFRelease(usb);
 		if (path)

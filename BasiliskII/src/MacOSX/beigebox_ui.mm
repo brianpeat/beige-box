@@ -39,6 +39,7 @@
 #include "sticky_menus.h"
 #include "host_printing.h"
 #include "host_menus.h"
+#include "midi_coremidi.h"
 #include "../Unix/midi_monitor.h"
 
 static NSString *prefs_file = nil;
@@ -94,7 +95,7 @@ static void show_alert(NSString *title, NSString *text)
 
 enum image_kind {
 	IMAGE_NONE,			// Not a disk image we can mount
-	IMAGE_MOUNTABLE,	// HFS volume or partitioned disk (raw)
+	IMAGE_MOUNTABLE,	// HFS or MFS volume or partitioned disk (raw)
 	IMAGE_HFS_PLUS,		// Mac OS Extended: System 7 cannot read it
 	IMAGE_UDIF,			// Modern .dmg: convert first
 	IMAGE_DISK_COPY		// Disk Copy 4.2 or 6 (NDIF) image: convert first
@@ -170,6 +171,8 @@ static image_kind classify_image(NSString *path)
 	}
 
 	if (n >= 1026 && h[1024] == 'B' && h[1025] == 'D')
+		return IMAGE_MOUNTABLE;
+	if (n >= 1026 && h[1024] == 0xd2 && h[1025] == 0xd7)		// MFS, from 400K disks
 		return IMAGE_MOUNTABLE;
 	if (n >= 1026 && ((h[1024] == 'H' && h[1025] == '+') || (h[1024] == 'H' && h[1025] == 'X')))
 		return IMAGE_HFS_PLUS;
@@ -781,6 +784,114 @@ static NSMenuItem *add_item(NSMenu *menu, NSString *title, SEL action, NSString 
 }
 
 /*
+ *  MIDI menu: connects the old Mac's ports to the host's other MIDI ports. The
+ *  choices are in midi.plist, next to the machine's prefs file.
+ */
+
+static NSString *const MIDI_KEYS[2][2] = {
+	{@"ModemPlaysTo", @"ModemListensTo"}, {@"PrinterPlaysTo", @"PrinterListensTo"}
+};
+
+static NSString *midi_file(void)
+{
+	return [prefs_file.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"midi.plist"];
+}
+
+static void load_midi_connections(void)
+{
+	NSDictionary *all = [NSDictionary dictionaryWithContentsOfFile:midi_file()];
+	for (int port = 0; port < 2; port++)
+		for (int d = 0; d < 2; d++) {
+			NSArray *list = all[MIDI_KEYS[port][d]];
+			if (![list isKindOfClass:[NSArray class]])
+				continue;
+			for (NSDictionary *c in list) {
+				if (![c isKindOfClass:[NSDictionary class]] || ![c[@"Name"] isKindOfClass:[NSString class]]
+						|| ![c[@"ID"] isKindOfClass:[NSNumber class]])
+					continue;
+				MIDIBridgeConnect(MIDIPortBridge[port], d, [c[@"ID"] intValue], [c[@"Name"] UTF8String], true);
+			}
+		}
+}
+
+static void save_midi_connections(void)
+{
+	// A port that isn't set to MIDI now keeps what it had
+	NSMutableDictionary *all = [NSMutableDictionary dictionaryWithContentsOfFile:midi_file()];
+	if (all == nil)
+		all = [NSMutableDictionary dictionary];
+	for (int port = 0; port < 2; port++) {
+		if (MIDIPortBridge[port] == NULL)
+			continue;
+		for (int d = 0; d < 2; d++) {
+			NSMutableArray *list = [NSMutableArray array];
+			for (const MIDIHostPort &p : MIDIBridgeHostPorts(MIDIPortBridge[port], d))
+				if (p.connected)
+					[list addObject:@{@"ID": @(p.id), @"Name": @(p.name.c_str())}];
+			all[MIDI_KEYS[port][d]] = list;
+		}
+	}
+	if (![all writeToFile:midi_file() atomically:YES])
+		show_alert(@"Could not save the MIDI connections", @"They work until you quit.");
+}
+
+@interface MIDIMenus : NSObject <NSMenuDelegate>
+@end
+
+@implementation MIDIMenus
+// Devices can come and go, so the lists are made when they open
+- (void)menuNeedsUpdate:(NSMenu *)menu
+{
+	const int port = (int)[menu.supermenu itemAtIndex:[menu.supermenu indexOfItemWithSubmenu:menu]].tag / 2;
+	const int direction = (int)[menu.supermenu itemAtIndex:[menu.supermenu indexOfItemWithSubmenu:menu]].tag % 2;
+	[menu removeAllItems];
+	for (const MIDIHostPort &p : MIDIBridgeHostPorts(MIDIPortBridge[port], direction)) {
+		NSString *name = @(p.name.c_str());
+		NSMenuItem *i = [menu addItemWithTitle:p.present ? name : [name stringByAppendingString:@" (not connected)"]
+			action:@selector(toggle:) keyEquivalent:@""];
+		i.target = self;
+		i.state = p.connected ? NSControlStateValueOn : NSControlStateValueOff;
+		i.representedObject = @{@"Port": @(port), @"Direction": @(direction), @"ID": @(p.id), @"Name": name};
+	}
+	if (menu.numberOfItems == 0)
+		[menu addItemWithTitle:@"No MIDI Devices" action:nil keyEquivalent:@""];
+}
+
+- (void)toggle:(NSMenuItem *)sender
+{
+	NSDictionary *c = sender.representedObject;
+	MIDIBridgeConnect(MIDIPortBridge[[c[@"Port"] intValue]], [c[@"Direction"] intValue], [c[@"ID"] intValue],
+		[c[@"Name"] UTF8String], sender.state != NSControlStateValueOn);
+	save_midi_connections();
+}
+@end
+
+static NSMenu *midi_menu(void)
+{
+	static MIDIMenus *delegate = [[MIDIMenus alloc] init];
+	NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"MIDI"] autorelease];
+	for (int port = 0; port < 2; port++) {
+		NSString *title = port ? @"Printer Port" : @"Modem Port";
+		MIDIBridge *b = MIDIPortBridge[port];
+		if (b == NULL) {
+			[menu addItemWithTitle:[title stringByAppendingString:@" (not set to MIDI in Settings)"] action:nil keyEquivalent:@""];
+		} else {
+			[menu addItemWithTitle:title action:nil keyEquivalent:@""];
+			for (int d = 0; d < 2; d++) {
+				NSMenuItem *i = [menu addItemWithTitle:d == MIDI_PLAYS_TO ? @"Plays To" : @"Listens To" action:nil keyEquivalent:@""];
+				i.tag = port * 2 + d;
+				i.indentationLevel = 1;
+				i.submenu = [[[NSMenu alloc] initWithTitle:i.title] autorelease];
+				i.submenu.delegate = delegate;
+			}
+		}
+		[menu addItem:[NSMenuItem separatorItem]];
+	}
+	add_item(menu, @"Panic (Stop All Notes)", @selector(panic:), @"");
+	return menu;
+}
+
+/*
  *  Opening the old Mac's programs from the host (see BeigeBox/Launcher/MacApp.swift)
  */
 
@@ -888,8 +999,6 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			look_item.submenu = look;
 			[view addItem:look_item];
 			add_item(view, @"Menus Stay Open After a Click", @selector(toggleMenusStayOpen:), @"");
-			[view addItem:[NSMenuItem separatorItem]];
-			add_item(view, @"MIDI Panic (Stop All Notes)", @selector(panic:), @"");
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];
@@ -897,6 +1006,11 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			top = [[NSMenuItem alloc] initWithTitle:@"Printing" action:nil keyEquivalent:@""];
 			top.submenu = HostPrintingMenu();
 			[main_menu insertItem:top atIndex:MIN((NSInteger)3, [main_menu numberOfItems])];
+
+			load_midi_connections();
+			top = [[NSMenuItem alloc] initWithTitle:@"MIDI" action:nil keyEquivalent:@""];
+			top.submenu = midi_menu();
+			[main_menu insertItem:top atIndex:MIN((NSInteger)4, [main_menu numberOfItems])];
 		}
 	}
 
@@ -1002,7 +1116,10 @@ static NSArray<NSView *> *midi_buttons(void)
 	b.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
 	b.toolTip = @"Stop all MIDI notes, even if the old Mac has crashed";
 	b.refusesFirstResponder = YES;		// Or the space bar would press it
-	return @[midi_lights, b];
+	NSTextField *label = [NSTextField labelWithString:@"MIDI"];
+	label.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+	label.textColor = [NSColor secondaryLabelColor];
+	return @[label, midi_lights, b];
 }
 
 static NSImage *midi_status_image(void)
@@ -1250,6 +1367,8 @@ static void add_titlebar_buttons(NSWindow *w)
 			views = [midi_buttons() arrayByAddingObjectsFromArray:views];
 		NSStackView *stack = [NSStackView stackViewWithViews:views];
 		stack.spacing = 4;
+		if (midi_buttons_shown)
+			[stack setCustomSpacing:28 afterView:views[2]];		// Set the MIDI things apart
 		stack.edgeInsets = NSEdgeInsetsMake(0, 0, 0, 8);
 		NSTitlebarAccessoryViewController *acc = [[NSTitlebarAccessoryViewController alloc] init];
 		acc.identifier = @"beigebox";

@@ -62,7 +62,7 @@ static void start_proxy(const char *dir, const char *prefs)
 	if (!network || !proxy || fork() != 0) return;
 
 	char program[PATH_MAX], memory[32];
-	snprintf(program, sizeof(program), "%s/beigebox-proxy", dir);
+	snprintf(program, sizeof(program), "%s/../Helpers/beigebox-proxy", dir);
 	snprintf(memory, sizeof(memory), "%ld", ram >> 20);		// Less memory: fewer pictures in pages
 	int null = open("/dev/null", O_RDWR);
 	if (null >= 0) {
