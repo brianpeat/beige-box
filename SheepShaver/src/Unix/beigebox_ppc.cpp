@@ -2,9 +2,9 @@
  *  beigebox_ppc.cpp - Beige Box on a Power Mac
  *
  *  Beige Box shares its host side (menus, disk images, shared folder, MIDI, printing)
- *  with Basilisk II. The parts that change the old Mac's 68K code (Coherence, the OS X
- *  look, menus that stay open) and the emulated serial chip don't exist here; these
- *  stand in for them.
+ *  with Basilisk II. Some of its guest side is in beigebox_guest.cpp. The rest (the
+ *  OS X look, menus that stay open, scrolling with the wheel, Coherence's drive icons)
+ *  and the emulated serial chip don't exist here; these stand in for them.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -25,18 +25,22 @@
 #include "modern_look.h"
 #include "scc.h"
 #include "sticky_menus.h"
+#include "scroll_wheel.h"
 
 // The serial chip: programs reach the ports through the old Mac's serial driver only
 void SCCPortChanged(int) {}
 
-// Coherence, and its drive icons and menus
-void VideoToggleCoherence(void) {}
-bool VideoCoherenceWanted(void) { return false; }
-
+// Coherence's drive icons (the old Mac shows its own) and menus
 static const std::vector<guest_drive> no_drives;
 const std::vector<guest_drive> &GuestDrives(void) { return no_drives; }
 int GuestDrivesChanges(void) { return 0; }
 void GuestDriveOpen(const guest_drive &) {}
+void GuestDrivesUpdate(const guest_screen &) {}
+void GuestDrivesClear(void) {}
+int GuestDriveIconsChanges(void) { return 0; }
+static const std::vector<guest_rect> no_icons;
+const std::vector<guest_rect> &GuestDriveIcons(void) { return no_icons; }
+void GuestDesktopVisible(const guest_rect &, std::vector<uint8> &visible) { visible.clear(); }
 
 static const std::vector<host_menu> no_menus;
 const std::vector<host_menu> &HostMenus(void) { return no_menus; }
@@ -64,3 +68,6 @@ void StickyMenusMouseDown(void) { ADBMouseDown(0); }	// The left button comes th
 void StickyMenusMouseUp(void) { ADBMouseUp(0); }
 bool StickyMenusMouseMoved(int, int) { return false; }
 bool StickyMenusCancel(void) { return false; }
+void StickyMenusTick(void) {}
+void ScrollPointer(int, int) {}
+void ScrollWheel(int, int) {}

@@ -243,6 +243,15 @@ struct Machine {
         return out
     }
 
+    // Wait for this machine's emulator to quit. If it doesn't, or right away with now, kill it
+    static func waitForQuit(_ pid: pid_t, prefs: String, now: Bool = false) {
+        let limit = Date().addingTimeInterval(now ? 0 : 4)
+        while kill(pid, 0) == 0, Date() < limit { usleep(100_000) }
+        guard kill(pid, 0) == 0, runningProcesses()[prefs] == pid else { return }     // Not some other program
+        kill(pid, SIGKILL)
+        for _ in 0..<30 where kill(pid, 0) == 0 { usleep(100_000) }
+    }
+
     // Start this machine in a new Beige Box process
     // and mount a disk image in it once it's up
     func start(mounting image: String? = nil, completion: ((Error?) -> Void)? = nil) {

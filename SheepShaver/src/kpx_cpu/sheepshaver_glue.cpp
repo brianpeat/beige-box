@@ -745,6 +745,13 @@ static void dump_log(void)
 
 static int read_mem(bfd_vma memaddr, bfd_byte *myaddr, int length, struct disassemble_info *info)
 {
+	// The program counter may be nonsense, and a fault in here would hide the one being reported
+	const uint32 a = memaddr;
+	if (!((a >= RAMBase && a - RAMBase < RAMSize - length) || (a >= ROMBase && a - ROMBase < ROM_AREA_SIZE - length)
+		  || (a >= DR_CACHE_BASE && a - DR_CACHE_BASE < DR_CACHE_SIZE - length))) {
+		memset(myaddr, 0, length);
+		return 0;
+	}
 	Mac2Host_memcpy(myaddr, memaddr, length);
 	return 0;
 }

@@ -45,6 +45,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     var lowRows: [NSGridRow] = []
     var rows68K: [NSGridRow] = []  // What a Power Mac doesn't have
     var isPowerPC = false          // Decided by the ROM
+    var guide: InternetGuide?
     let limitsNote = NSTextField(wrappingLabelWithString: "")
     let sizePopup = NSPopUpButton()
     let modePopup = NSPopUpButton()
@@ -241,8 +242,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             [empty, note("A MIDI port appears in your Mac's MIDI apps under the name shown here. To connect it straight to a synthesizer or keyboard, use the MIDI menu while the old Mac is running, where you can also change what a port is. A USB serial adapter connects to a serial port instead, such as the one on some synthesizers or a modem. Plug it straight into your Mac: some lose data through a dock or hub.")],
             [label("Network:"), networkCheck],
             [empty, proxyCheck],
-            [empty, note("Lets Netscape and other old browsers open today's sites. In the browser, set the HTTP proxy to 10.0.2.2, port 8765, then open http://beigebox/ to start. Secure sites work too: type http:// instead of https://.")],
-            [empty, note("iCab: Edit \u{203A} Preferences \u{203A} Network \u{203A} Identity / Proxies, Automatic proxy configuration, http://10.0.2.2:8765/proxy.pac\nNetscape: Options \u{203A} Network Preferences \u{203A} Proxies \u{203A} Manual\nCyberdog: Edit \u{203A} Cyberdog Preferences \u{203A} Firewalls \u{203A} CERN Proxy Server")],
+            [empty, note("Lets Netscape, Internet Explorer and other old browsers open today's sites.")],
+            [empty, button("Internet Setup Guide\u{2026}", #selector(showGuide))],
             [label("Forward ports:"), forwardField],
             [empty, note("For a web or FTP server on the old Mac: the port on this computer, then the port on the old Mac. Other computers on your network can connect to it too.")],
         ])
@@ -367,7 +368,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         wheelPopup.item(at: 0)?.isHidden = isPowerPC            // That's done with 68K code
         if isPowerPC, wheelPopup.indexOfSelectedItem == 0 { wheelPopup.selectItem(at: 1) }
         limitsNote.stringValue = isPowerPC
-            ? "\(ROMInfo(path: rom)?.systems ?? "System 7.6 to Mac OS 9.0.4"). Coherence, OS X windows, menus that stay open, window resizing and Mac apps for old programs only work with a 68K Mac."
+            ? "\(ROMInfo(path: rom)?.systems ?? "System 7.6 to Mac OS 9.0.4"). OS X windows, old menus in the Mac\u{2019}s menu bar and Mac apps for old programs only work with a 68K Mac."
             : "System 7.0 to Mac OS 8.1. For programs that need a PowerPC processor, use a Power Mac\u{2019}s ROM (in a machine of its own)."
         ramChanged()
     }
@@ -515,6 +516,26 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         }
     }
 
+    // Steps for getting this Mac online. What it turns on, it turns on here, to be saved with the rest.
+    @objc func showGuide() {
+        if let g = guide { g.window.makeKeyAndOrderFront(nil); return }
+        let g = InternetGuide(name: machine?.name ?? prefs.value("title") ?? "the Old Mac", prefsPath: prefsPath,
+                              running: { [running] in running }, current: { [weak self] in self?.internet ?? .init(network: true, proxy: true) },
+                              turnOn: { [weak self] in self?.internet = $0; return nil })
+        g.onClose = { [weak self] in self?.guide = nil }
+        guide = g
+        g.window.center()
+        g.window.makeKeyAndOrderFront(nil)
+    }
+
+    var internet: InternetGuide.Setup {
+        get { .init(network: networkCheck.state == .on, proxy: proxyCheck.state == .on) }
+        set {
+            networkCheck.state = newValue.network ? .on : .off
+            proxyCheck.state = newValue.proxy ? .on : .off
+        }
+    }
+
     @objc func cancel() {
         if machine == nil { NSApp.terminate(nil); return }
         if isNew, let m = machine { try? FileManager.default.removeItem(atPath: m.folder) }
@@ -528,6 +549,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     func windowWillClose(_ notification: Notification) {
+        guide?.window.close()
         if machine == nil { NSApp.terminate(nil); return }
         if !finished {
             finished = true

@@ -441,6 +441,17 @@ int tcp_fconnect(so)
       case CTL_DNS:
 	addr.sin_addr = dns_addr;
 	break;
+      case CTL_WEB:
+	if (slirp_web_proxy_port != 0) {
+	  /* Only the start page, nothing else on the host */
+	  if (so->so_fport != htons(80)) {
+	    errno = ECONNREFUSED;
+	    return -1;
+	  }
+	  addr.sin_port = htons(slirp_web_proxy_port);
+	}
+	addr.sin_addr = loopback_addr;
+	break;
       case CTL_ALIAS:
       default:
 	addr.sin_addr = loopback_addr;
@@ -448,7 +459,8 @@ int tcp_fconnect(so)
       }
     } else
       addr.sin_addr = so->so_faddr;
-    addr.sin_port = so->so_fport;
+    if (addr.sin_port == 0)
+      addr.sin_port = so->so_fport;
     
     DEBUG_MISC((dfd, " connect()ing, addr.sin_port=%d, "
 		"addr.sin_addr.s_addr=%.16s\n", 

@@ -18,6 +18,8 @@
  *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include <vector>
+
 #include "sysdeps.h"
 #include "timer.h"
 #include "macos_util.h"
@@ -752,13 +754,17 @@ void TimerInterrupt(void)
 	// Look for active TMTasks that have expired
 	tm_time_t now;
 	timer_current_time(now);
-	TMDesc *desc = tmDescList;
-	while (desc) {
-		TMDesc *next = desc->next;
-		uint32 tm = desc->task;
-		if ((ReadMacInt16(tm + qType) & 0x8000) && timer_cmp_time(desc->wakeup, now) <= 0) {
+	// List them first: a task may remove or install others while it runs, which frees their descriptors
+	std::vector<uint32> due;
+	for (TMDesc *d = tmDescList; d; d = d->next)
+		if ((ReadMacInt16(d->task + qType) & 0x8000) && timer_cmp_time(d->wakeup, now) <= 0)
+			due.push_back(d->task);
+	for (size_t i = 0; i < due.size(); i++) {
+		const uint32 tm = due[i];
+		const TMDesc *desc = find_desc(tm);
+		if (desc && (ReadMacInt16(tm + qType) & 0x8000) && timer_cmp_time(desc->wakeup, now) <= 0) {
 
-			// Found one, mark as inactive and remove it from the Time Manager queue
+			// Still due, mark as inactive and remove it from the Time Manager queue
 			WriteMacInt16(tm + qType, ReadMacInt16(tm + qType) & 0x7fff);
 			dequeue_tm(tm);
 
@@ -781,7 +787,6 @@ void TimerInterrupt(void)
 				D(bug(" returned from TimeTask\n"));
 			}
 		}
-		desc = next;
 	}
 
 #if PRECISE_TIMING

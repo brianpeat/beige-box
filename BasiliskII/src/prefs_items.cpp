@@ -104,6 +104,7 @@ prefs_desc common_prefs_items[] = {
 
 void AddPrefsDefaults(void)
 {
+	PrefsAddBool("webproxy", true);	// Beige Box: on unless turned off, as its starter sees it
 	SysAddSerialPrefs();
 	PrefsAddBool("udptunnel", false);
 	PrefsAddInt32("udpport", 6066);

@@ -292,6 +292,7 @@ void EmulOp(M68kRegisters *r, uint32 pc, int selector)
 #ifdef HAVE_FRAMEWORK_COREMIDI
 			DiskGuestReset();		// Beige Box
 			ExtFSGuestReset();
+			VideoGuestReset();
 #endif
 			EtherResetCachedAllocation();
 			ether_reset();
@@ -504,6 +505,12 @@ void EmulOp(M68kRegisters *r, uint32 pc, int selector)
 				idle_wait();
 			r->d[0] = (uint32)-2;
 			break;
+
+#ifdef HAVE_FRAMEWORK_COREMIDI
+		case OP_BEIGEBOX_GNE:		// Beige Box: GetNextEvent filter
+			VideoGNEFilter(r);
+			break;
+#endif
 
 		default:
 			printf("FATAL: EMUL_OP called with bogus selector %08x\n", selector);

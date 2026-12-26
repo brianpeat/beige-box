@@ -30,9 +30,11 @@ extern int16 VideoDoDriverIO(uint32 spaceID, uint32 commandID, uint32 commandCon
 struct VideoInfo {
 	int	viType;				// Screen/Window
 	uint32 viRowBytes;		// width of each row in memory
-	uint16 viXsize,viYsize;	// Window
-	uint32 viAppleMode;		// Screen Color Depth
-	uint32 viAppleID;		// Screen DisplayID
+	// (The second names are Basilisk II's, for the code they share)
+	union { uint16 viXsize, x; };	// Window
+	union { uint16 viYsize, y; };
+	union { uint32 viAppleMode, depth; };			// Screen Color Depth
+	union { uint32 viAppleID, resolution_id; };		// Screen DisplayID
 };
 
 extern struct VideoInfo VModes[];	// List of available video modes
@@ -92,7 +94,10 @@ enum {	// viAppleID
 	APPLE_1600x1200,
 	APPLE_CUSTOM,
 	APPLE_ID_MIN = APPLE_640x480,
-	APPLE_ID_MAX = APPLE_CUSTOM
+	// Beige Box: 0x8e to 0x93 fill a display (Coherence mode), 0xa0 and up are sizes
+	// that have no ID above
+	BEIGEBOX_ID_MIN = 0xa0,
+	APPLE_ID_MAX = BEIGEBOX_ID_MIN + 7
 };
 
 enum {	// Display type
@@ -161,5 +166,22 @@ extern void NQD_invrect(uint32);
 extern void NQD_fillrect(uint32);
 
 extern bool keyfile_valid;
+
+// Beige Box: changing the old Mac's screen from the host, and Coherence mode (see
+// Unix/beigebox_guest.cpp, and Basilisk II's video.h and video.cpp)
+#define COHERENCE_KEY_RED 0x7f
+#define COHERENCE_KEY_GREEN 0x80
+#define COHERENCE_KEY_BLUE 0x81
+enum {
+	DESKTOP_KEEP,		// Leave the desktop as it is
+	DESKTOP_KEY_COLOR,	// Paint it in the key color
+	DESKTOP_NORMAL		// Bring back the old Mac's own desktop
+};
+extern void VideoRequestResolution(uint32 resolution_id);
+extern void VideoRequestMode(uint32 resolution_id, int depth, int desktop);	// resolution_id 0 = no change
+extern void VideoGuestReset(void);
+extern void VideoResizeTick(void);
+struct M68kRegisters;
+extern void VideoGNEFilter(M68kRegisters *r);
 
 #endif

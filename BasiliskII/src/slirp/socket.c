@@ -701,6 +701,21 @@ static char * decode_dns_name(const char * data) {
 	return decoded_name_str;
 }
 
+/* Beige Box: names of the start page. In browsers that use the web proxy, it's the proxy that
+   knows them; the others look them up */
+static bool is_web_proxy_name(const char * name) {
+	static const char * const names[] = { "beigebox.local", "beigebox", "midimac.local", "midimac" };
+	size_t len = strlen(name);
+	if (slirp_web_proxy_port == 0)
+		return false;
+	if (len > 0 && name[len - 1] == '.')
+		len--;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		if (strlen(names[i]) == len && strncasecmp(name, names[i], len) == 0)
+			return true;
+	return false;
+}
+
 /** Take a look at a UDP DNS request the client has made and see if we want to resolve it internally.
  * Returns true if the request has been internally and can be dropped,
  *         false otherwise
@@ -771,8 +786,11 @@ static bool resolve_dns_request(struct socket * so, struct sockaddr_in addr, cad
 	D("DNS host query for %s: Request is eligible to check for host resolution suffix\n", decoded_name_str);
 
 	const char * matched_suffix = NULL;
+	const bool web_proxy = is_web_proxy_name(decoded_name_str);
+	if (web_proxy)
+		matched_suffix = decoded_name_str;
 
-	for (const char ** suffix_ptr = host_resolved_domain_suffixes; *suffix_ptr != NULL; suffix_ptr++) {
+	for (const char ** suffix_ptr = host_resolved_domain_suffixes; !web_proxy && suffix_ptr != NULL && *suffix_ptr != NULL; suffix_ptr++) {
 		const char * suffix = *suffix_ptr;
 
 		// ends with suffix?
@@ -801,7 +819,14 @@ static bool resolve_dns_request(struct socket * so, struct sockaddr_in addr, cad
 		D("DNS host query for %s: Doing lookup on host\n", decoded_name_str);
 
 		int results_count = 0;
-		struct hostent * host_lookup_result = gethostbyname(decoded_name_str);
+		struct in_addr web_addr;
+		web_addr.s_addr = special_addr.s_addr | htonl(CTL_WEB);
+		char * web_addr_list[2] = { (char *)&web_addr, NULL };
+		struct hostent web_result;
+		memset(&web_result, 0, sizeof(web_result));
+		web_result.h_addrtype = AF_INET;
+		web_result.h_addr_list = web_addr_list;
+		struct hostent * host_lookup_result = web_proxy ? &web_result : gethostbyname(decoded_name_str);
 
 		if (host_lookup_result && host_lookup_result->h_addrtype == AF_INET) {
 
@@ -890,7 +915,7 @@ sosendto(struct socket *so, struct mbuf *m)
 	  switch(ntohl(so->so_faddr.s_addr) & 0xff) {
 	  case CTL_DNS:
 	    addr.sin_addr = dns_addr;
-		if (host_resolved_domain_suffixes != NULL) {
+		if (host_resolved_domain_suffixes != NULL || (slirp_web_proxy_port != 0 && so->so_fport == htons(53))) {
 			if (resolve_dns_request(so, addr, m->m_data, m->m_len))
 			return 0;
 		}

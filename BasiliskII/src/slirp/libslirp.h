@@ -40,6 +40,10 @@ int slirp_redir(int is_udp, int host_port,
 int slirp_add_exec(int do_pty, const char *args, int addr_low_byte, 
                    int guest_port);
 
+/* Beige Box: http://beigebox.local/ leads to the web proxy on this port of the host, also in
+   browsers that don't use the proxy (0 = no web proxy) */
+void slirp_set_web_proxy(int port);
+
 extern const char *tftp_prefix;
 extern char slirp_hostname[33];
 

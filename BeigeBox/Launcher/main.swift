@@ -219,6 +219,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     var settingsWindows: [SettingsController] = []
     var browsers: [DiskBrowser] = []
     var snapshotWindows: [SnapshotsController] = []
+    var guides: [InternetGuide] = []
     var setup: SetupController?
     let columns = 4
     lazy var preferences = PreferencesController()
@@ -393,6 +394,25 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         }
     }
 
+    @objc func forceShutDownSelected() { forceOff(restart: false) }
+    @objc func forceRestartSelected() { forceOff(restart: true) }
+
+    // Like the power switch: for when the old Mac is frozen
+    func forceOff(restart: Bool) {
+        guard let m = selectedMachine, let pid = Machine.runningProcesses()[m.prefsPath] else { return refreshRunning() }
+        let a = NSAlert()
+        a.messageText = restart ? "Force \(m.name) to restart?" : "Force \(m.name) to shut down?"
+        a.informativeText = "It\u{2019}s like switching off its power: anything you haven\u{2019}t saved in the old Mac is lost, and Mac OS may check its disk the next time it starts. If the old Mac still responds, use Special \u{203A} Shut Down or Restart in it instead."
+        a.addButton(withTitle: restart ? "Restart" : "Shut Down")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { r in
+            guard r == .alertFirstButtonReturn else { return }
+            Machine.waitForQuit(pid, prefs: m.prefsPath, now: true)
+            self.refreshRunning()
+            if restart { self.start(m) }
+        }
+    }
+
     @objc func settingsForSelected() {
         if let m = selectedMachine { openSettings(m) }
     }
@@ -460,6 +480,21 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         c.window.makeKeyAndOrderFront(nil)
     }
 
+    @objc func internetGuideForSelected() {
+        guard let m = selectedMachine else { return }
+        // Its settings are open: what's on is what they say
+        if let c = settingsWindows.first(where: { $0.machine?.name == m.name }) { c.showGuide(); return }
+        if let g = guides.first(where: { $0.prefsPath == m.prefsPath }) { g.window.makeKeyAndOrderFront(nil); return }
+        let g = InternetGuide(name: m.name, prefsPath: m.prefsPath,
+                              running: { [weak self] in self?.running[m.prefsPath] != nil },
+                              current: { InternetGuide.setup(from: m.prefsPath) },
+                              turnOn: { InternetGuide.save($0, to: m.prefsPath) })
+        g.onClose = { [weak self, weak g] in self?.guides.removeAll { $0 === g } }
+        guides.append(g)
+        g.window.center()
+        g.window.makeKeyAndOrderFront(nil)
+    }
+
     @objc func duplicateSelected() {
         guard let m = selectedMachine else { return }
         let copy = Machine(name: Machine.uniqueName("\(m.name) copy"))
@@ -525,6 +560,11 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         guard let m = tile.machine else { return nil }
         let menu = NSMenu()
         menu.addItem(withTitle: running[m.prefsPath] != nil ? "Show" : "Start", action: #selector(startSelected), keyEquivalent: "")
+        if running[m.prefsPath] != nil {
+            menu.addItem(withTitle: "Force Restart…", action: #selector(forceRestartSelected), keyEquivalent: "")
+            menu.addItem(withTitle: "Force Shut Down…", action: #selector(forceShutDownSelected), keyEquivalent: "")
+            menu.addItem(.separator())
+        }
         menu.addItem(withTitle: "Settings…", action: #selector(settingsForSelected), keyEquivalent: "")
         menu.addItem(.separator())
         for item in disksMenu(for: m).items {
@@ -534,6 +574,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         menu.addItem(.separator())
         let auto = menu.addItem(withTitle: "Start Automatically", action: #selector(toggleAutoStart), keyEquivalent: "")
         auto.state = LauncherSettings.load().autoStart == m.name ? .on : .off
+        menu.addItem(withTitle: "Internet Setup Guide…", action: #selector(internetGuideForSelected), keyEquivalent: "")
         menu.addItem(withTitle: "Snapshots…", action: #selector(snapshotsOfSelected), keyEquivalent: "")
         menu.addItem(withTitle: "Duplicate", action: #selector(duplicateSelected), keyEquivalent: "")
         menu.addItem(withTitle: "Show in Finder", action: #selector(showSelectedInFinder), keyEquivalent: "")
@@ -695,9 +736,11 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(startSelected), #selector(settingsForSelected), #selector(duplicateSelected),
-             #selector(snapshotsOfSelected),
+             #selector(snapshotsOfSelected), #selector(internetGuideForSelected),
              #selector(deleteSelected), #selector(showSelectedInFinder), #selector(toggleAutoStart):
             return selectedMachine != nil
+        case #selector(forceRestartSelected), #selector(forceShutDownSelected):
+            return selectedMachine.map { running[$0.prefsPath] != nil } ?? false
         default:
             return true
         }
@@ -717,7 +760,7 @@ final class FlippedView: NSView {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var launcher: LauncherController?
-    var standalone: SettingsController?
+    var standalone: NSObject?
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag || NSApp.activationPolicy() == .accessory { launcher?.showWindow() }
@@ -784,8 +827,12 @@ func buildMenus(launcher: LauncherController?) {
         menu.addItem(machineItem)
         let mm = NSMenu(title: "Machine")
         mm.addItem(withTitle: "Start", action: #selector(LauncherController.startSelected), keyEquivalent: "r").target = l
+        mm.addItem(withTitle: "Force Restart…", action: #selector(LauncherController.forceRestartSelected), keyEquivalent: "").target = l
+        mm.addItem(withTitle: "Force Shut Down…", action: #selector(LauncherController.forceShutDownSelected), keyEquivalent: "").target = l
+        mm.addItem(.separator())
         mm.addItem(withTitle: "Settings…", action: #selector(LauncherController.settingsForSelected), keyEquivalent: ",").target = l
         mm.addItem(withTitle: "Start Automatically", action: #selector(LauncherController.toggleAutoStart), keyEquivalent: "").target = l
+        mm.addItem(withTitle: "Internet Setup Guide…", action: #selector(LauncherController.internetGuideForSelected), keyEquivalent: "").target = l
         mm.addItem(withTitle: "Snapshots…", action: #selector(LauncherController.snapshotsOfSelected), keyEquivalent: "").target = l
         mm.addItem(withTitle: "Duplicate", action: #selector(LauncherController.duplicateSelected), keyEquivalent: "d").target = l
         mm.addItem(withTitle: "Show in Finder", action: #selector(LauncherController.showSelectedInFinder), keyEquivalent: "").target = l
@@ -830,6 +877,29 @@ func showInDock(_ show: Bool) {
 
 let args = CommandLine.arguments
 if args.count >= 2, args[1] == "--mark" { HostOpen.mark(Array(args.dropFirst(2))); exit(0) }
+// Or AppKit also opens the paths in the arguments, as if they were dropped on the app
+UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+// After Force Restart or Force Shut Down in a running Beige Box, which is quitting
+if args.count >= 4, ["--restart-after", "--list-after"].contains(args[1]), let pid = pid_t(args[2]), pid > 1 {
+    Machine.waitForQuit(pid, prefs: args[3])
+    func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+    if args[1] == "--restart-after", let m = Machine.all().first(where: { real($0.prefsPath) == real(args[3]) }) {
+        m.start { _ in exit(0) }
+        NSApplication.shared.run()
+    }
+    // Use the launcher that's already open, if there is one
+    let me = NSRunningApplication.current
+    if let id = Bundle.main.bundleIdentifier,
+       NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: {
+           $0 != me && $0.bundleURL?.standardizedFileURL == me.bundleURL?.standardizedFileURL }) {
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = [Bundle.main.bundlePath]
+        try? open.run()
+        open.waitUntilExit()
+        exit(0)
+    }
+}
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
@@ -838,7 +908,19 @@ if args.count >= 2, args[1] == "--print-job" {
     app.finishLaunching()
     PrintJob.main(Array(args.dropFirst(2)))
 }
-if args.count >= 2, !args[1].hasPrefix("-") {
+if args.count >= 3, args[1] == "--internet" {
+    // Just the internet setup guide (from a running Beige Box)
+    showInDock(Machine.runningProcesses().isEmpty)
+    buildMenus(launcher: nil)
+    let path = args[2]
+    let name = PrefsFile(path: path).value("title") ?? "the Old Mac"
+    let g = InternetGuide(name: name, prefsPath: path, running: { true },
+                          current: { InternetGuide.setup(from: path) }, turnOn: { InternetGuide.save($0, to: path) })
+    g.onClose = { NSApp.terminate(nil) }
+    delegate.standalone = g
+    g.window.center()
+    g.window.makeKeyAndOrderFront(nil)
+} else if args.count >= 2, !args[1].hasPrefix("-") {
     // Edit one prefs file (from a running Beige Box's Settings… or first-run setup)
     showInDock(Machine.runningProcesses().isEmpty)
     var startApp: String? = nil

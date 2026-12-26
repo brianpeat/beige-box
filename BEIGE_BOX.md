@@ -225,10 +225,13 @@ Mac OS 9.1 and later, and Mac OS X, don't either.
 
 - Keep a 68K Mac for old music programs. Programs that use the serial chip directly, like
   Deluxe Music, need a 68K Mac: a Power Mac's ports only work through the Serial Driver.
-- These also only work on a 68K Mac: Coherence, OS X windows, menus that stay open,
-  resizing the screen with the window, scrolling by scroll bar, Mac apps for old programs,
-  keeping older programs below 16 MB, and opening a disk image by double-clicking it
-  inside the old Mac.
+- **Coherence** works, without drive icons on the Mac's desktop and old menus in the Mac's
+  menu bar. A desktop *picture* on Mac OS 8.5 and later stays in view: remove it first, in the
+  **Appearance** control panel under **Desktop** (patterns are fine). Resizing the window
+  resizes the old Mac's screen, too.
+- These only work on a 68K Mac: OS X windows, menus that stay open (Mac OS 8 and later do
+  that themselves), scrolling by scroll bar, Mac apps for old programs, keeping older
+  programs below 16 MB, and opening a disk image by double-clicking it inside the old Mac.
 - The shared folder, mounting disk images while it runs, the disk browser and
   snapshots are the same as on a 68K Mac.
 - There's no JIT, so PowerPC programs run in the interpreter.
@@ -295,8 +298,10 @@ The emulator window has three buttons at the right of its title bar, also in the
   while it runs, without adding them to Settings. Up to eight at a time. CD images
   (.iso, .cdr, .toast) mount read-only. Modern .dmg images are converted to a plain
   copy in `~/Library/Application Support/Beige Box/Converted` first. To remove an
-  image, drag it to the Trash or choose **Put Away** on the old Mac. Images mounted
-  this way are also gone after a restart of the old Mac. If the host's Finder was asked
+  image, drag it to the Trash or choose **Put Away** on the old Mac, or choose
+  **Eject** in the Disks menu. Images mounted this way are also gone after a restart of
+  the old Mac. CD images from Settings can be ejected too (not the disk the old Mac
+  started from); they're back after a restart. If the host's Finder was asked
   to open an old image before, macOS keeps the file locked without showing a disk; Beige
   Box then ejects it there and mounts it.
 - **Open Shared Folder** (folder): shows the shared folder in the Finder.
@@ -346,6 +351,27 @@ Mac…**, then click **Force Quit** in the old Mac's box. It presses
 Command-Option-Escape there; macOS keeps those keys for itself. Restart the old Mac
 soon afterwards.
 
+If the whole old Mac is frozen, choose **Beige Box > Force the Old Mac to Restart…** or
+**Force the Old Mac to Shut Down…**. It's like switching off the power: unsaved work is lost.
+The launcher has both too, in its **Machine** menu and when you Control-click a running Mac.
+
+### Internet setup guide
+
+**Internet Setup Guide…** shows the steps for getting one old Mac online. It's in the
+launcher's **Machine** menu, in a machine's settings under **Communication**, and in the Beige
+Box menu while an old Mac runs. It looks at whether the network and the web proxy are on (and
+can turn them on) and which control panels the startup disk has; choose the browser to get its
+steps. Mail, FTP and other programs don't use the proxy.
+
+MacSurf (Mac OS 8.6 and later) makes its own secure connections and ignores the proxy.
+`http://beigebox.local/` opens in it anyway: while the web proxy runs, Beige Box's network
+knows that name. If MacSurf doesn't trust a site's certificate, try the site in a browser that
+uses the proxy. Give the machine 256 MB of memory or more: with
+128 MB, MacSurf can take so much that no page loads and the Finder runs out.
+
+On Mac OS 8.5 and later, Internet Explorer's proxy is in the **Internet** control panel, but
+only after **Edit › User Mode… › Advanced**: the Advanced tab, Firewalls, Web Proxy.
+
 ### Web proxy for old browsers
 
 Old browsers can't open today's secure sites, and choke on modern pages. Beige Box
@@ -357,7 +383,7 @@ pass through unchanged.
 
 In the old Mac's browser, set the HTTP proxy to **10.0.2.2**, port **8765**, or
 use the automatic proxy configuration script **http://10.0.2.2:8765/proxy.pac**.
-Then open **http://beigebox/** for a start page with search and classic Mac sites.
+Then open **http://beigebox.local/** for a start page with search and classic Mac sites.
 
 For iCab 2.9.9: Edit › Preferences › Network › Identity / Proxies, choose
 **Automatic proxy configuration** and enter the script address above. The first

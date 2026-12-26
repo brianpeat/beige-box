@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "sysdeps.h"
+#include "main.h"
 #include "adb.h"
 #include "disk.h"
 #include "extfs.h"
@@ -426,7 +427,7 @@ static void insert_failed(const char *cpath, bool read_only, const char *creason
 	NSString *path = [NSString stringWithUTF8String:cpath], *reason = [NSString stringWithUTF8String:creason];
 	NSString *title = [NSString stringWithFormat:@"Could not mount %@", path.lastPathComponent];
 	// Our own machine may have it too: then it's not the host's
-	if (strstr(creason, "in use") || !is_locked(cpath)) {
+	if (strstr(creason, "slots") || !is_locked(cpath)) {
 		show_alert(title, reason);
 		return;
 	}
@@ -439,6 +440,47 @@ static void insert_failed(const char *cpath, bool read_only, const char *creason
 				DiskInsertImage(path.fileSystemRepresentation, read_only);
 		}
 	});
+}
+
+static NSString *from_mac_roman(const std::string &s);
+
+// The image chosen is on the old Mac's desktop already: offer to eject it
+static void already_mounted(const mounted_disk &disk)
+{
+	NSString *file = [NSString stringWithUTF8String:disk.path.c_str()].lastPathComponent;
+	NSString *path = [NSString stringWithUTF8String:disk.path.c_str()], *name = from_mac_roman(disk.name);
+	const bool can_eject = disk.can_eject;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		NSAlert *a = [[NSAlert alloc] init];
+		a.messageText = [NSString stringWithFormat:@"%@ is already in the old Mac", file];
+		a.informativeText = can_eject
+			? [NSString stringWithFormat:@"It\u2019s the disk \u201c%@\u201d on the old Mac\u2019s desktop. Do you want to eject it?", name]
+			: [NSString stringWithFormat:@"It\u2019s the disk \u201c%@\u201d, which the old Mac started up from.", name];
+		[a addButtonWithTitle:@"OK"];
+		if (can_eject)
+			[a addButtonWithTitle:@"Eject"];
+		void (^done)(NSModalResponse) = ^(NSModalResponse r) {
+			if (r == NSAlertSecondButtonReturn)
+				DiskEjectImage(path.fileSystemRepresentation);
+		};
+		if (emulator_window && emulator_window.visible && emulator_window.attachedSheet == nil)
+			[a beginSheetModalForWindow:emulator_window completionHandler:done];
+		else
+			done([a runModal]);
+	});
+}
+
+static void eject_failed(const char *cpath, int error)
+{
+	NSString *title = [NSString stringWithFormat:@"Could not eject %@", [NSString stringWithUTF8String:cpath].lastPathComponent];
+	if (error == DISK_EJECT_NO_ANSWER)
+		show_alert(title, @"The old Mac didn\u2019t answer. If a menu or a message is open there, close it and try again.");
+	else if (error == DISK_EJECT_STARTUP)
+		show_alert(title, @"The old Mac started up from this disk.");
+	else if (error == -47)		// fBsyErr
+		show_alert(title, @"Something on this disk is still open in the old Mac. Quit the programs that use it and try again.");
+	else
+		show_alert(title, [NSString stringWithFormat:@"The old Mac reported error %d.", error]);
 }
 
 void BeigeBoxHandleDrop(const char *cpath)
@@ -696,9 +738,12 @@ void BeigeBoxMenusTick(bool coherence)
 
 @interface BeigeBoxActions : NSObject
 - (void)openSettings:(id)sender;
+- (void)openInternetGuide:(id)sender;
 - (void)showLauncher:(id)sender;
 - (void)mountImage:(id)sender;
 - (void)forceQuit:(id)sender;
+- (void)forceShutDown:(id)sender;
+- (void)forceRestart:(id)sender;
 - (void)openShared:(id)sender;
 - (void)toggleCoherence:(id)sender;
 - (void)toggleDriveIcons:(id)sender;
@@ -711,14 +756,24 @@ void BeigeBoxMenusTick(bool coherence)
 @implementation BeigeBoxActions
 - (void)openSettings:(id)sender
 {
+	[self openLauncherWith:@[prefs_file ? prefs_file : @"", @"--running"]];
+}
+
+- (void)openInternetGuide:(id)sender
+{
+	[self openLauncherWith:@[@"--internet", prefs_file ? prefs_file : @""]];
+}
+
+// Its own copy of the launcher app, showing just one window for this Mac
+- (void)openLauncherWith:(NSArray *)arguments
+{
 	NSString *helper = bundle_resource(@"Beige Box Launcher.app");
 	if (helper == nil || ![[NSFileManager defaultManager] fileExistsAtPath:helper] || prefs_file == nil) {
 		NSBeep();
 		return;
 	}
-	// Its own copy of the launcher app, showing just this Mac's settings
 	NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
-	config.arguments = @[prefs_file, @"--running"];
+	config.arguments = arguments;
 	config.activates = YES;
 	config.createsNewApplicationInstance = YES;
 	[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:helper]
@@ -766,6 +821,43 @@ void BeigeBoxMenusTick(bool coherence)
 	}
 }
 
+- (void)forceShutDown:(id)sender { [self forceOff:false]; }
+- (void)forceRestart:(id)sender { [self forceOff:true]; }
+
+// Like the power switch: works even when the old Mac is frozen. This Beige Box quits, and
+// the launcher starts the Mac again or shows the list of Macs.
+- (void)forceOff:(bool)restart
+{
+	static bool asking = false;
+	if (asking)
+		return;
+	asking = true;
+	NSAlert *a = [[[NSAlert alloc] init] autorelease];
+	a.messageText = restart ? @"Force the old Mac to restart?" : @"Force the old Mac to shut down?";
+	a.informativeText = @"It\u2019s like switching off its power: anything you haven\u2019t saved in the old Mac is lost, "
+		"and Mac OS may check its disk the next time it starts. If the old Mac still responds, use Special \u203a "
+		"Shut Down or Restart in it instead.";
+	[a addButtonWithTitle:restart ? @"Restart" : @"Shut Down"];
+	[a addButtonWithTitle:@"Cancel"];
+	const bool yes = [a runModal] == NSAlertFirstButtonReturn;
+	asking = false;
+	if (!yes)
+		return;
+
+	NSString *helper = bundle_resource(@"Beige Box Launcher.app");
+	if (helper && prefs_file && [[NSFileManager defaultManager] fileExistsAtPath:helper]) {
+		NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+		config.arguments = @[restart ? @"--restart-after" : @"--list-after",
+							 [NSString stringWithFormat:@"%d", getpid()], prefs_file];
+		config.createsNewApplicationInstance = YES;
+		dispatch_semaphore_t opened = dispatch_semaphore_create(0);
+		[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:helper] configuration:config
+			completionHandler:^(NSRunningApplication *, NSError *) { dispatch_semaphore_signal(opened); }];
+		dispatch_semaphore_wait(opened, dispatch_time(DISPATCH_TIME_NOW, 5 * (int64_t)NSEC_PER_SEC));
+	}
+	QuitEmulator();
+}
+
 - (void)mountImage:(id)sender
 {
 	NSOpenPanel *p = [NSOpenPanel openPanel];
@@ -784,6 +876,12 @@ void BeigeBoxMenusTick(bool coherence)
 		[p beginSheetModalForWindow:emulator_window completionHandler:done];
 	else
 		done([p runModal]);
+}
+
+- (void)ejectDisk:(NSMenuItem *)sender
+{
+	for (NSString *path in sender.representedObject)
+		DiskEjectImage(path.fileSystemRepresentation);
 }
 
 - (void)openShared:(id)sender
@@ -845,6 +943,45 @@ void BeigeBoxMenusTick(bool coherence)
 @end
 
 static BeigeBoxActions *actions = nil;
+
+// The Disks menu ends with the disks that can be ejected
+@interface DisksMenuDelegate : NSObject <NSMenuDelegate>
+@end
+
+@implementation DisksMenuDelegate
+- (void)menuNeedsUpdate:(NSMenu *)menu
+{
+	static const NSInteger EJECT_TAG = 7;
+	for (NSMenuItem *i in [NSArray arrayWithArray:menu.itemArray])
+		if (i.tag == EJECT_TAG)
+			[menu removeItem:i];
+	NSMutableArray *all = [NSMutableArray array];
+	NSInteger at = [menu indexOfItemWithTarget:actions andAction:@selector(openShared:)] + 1;
+	for (const mounted_disk &d : DiskMountedDisks()) {
+		if (!d.can_eject)
+			continue;
+		NSString *path = [NSString stringWithUTF8String:d.path.c_str()];
+		if (all.count == 0) {
+			NSMenuItem *line = [NSMenuItem separatorItem];
+			line.tag = EJECT_TAG;
+			[menu insertItem:line atIndex:at++];
+		}
+		[all addObject:path];
+		NSMenuItem *i = [menu insertItemWithTitle:[NSString stringWithFormat:@"Eject \u201c%@\u201d", from_mac_roman(d.name)]
+										   action:@selector(ejectDisk:) keyEquivalent:@"" atIndex:at++];
+		i.target = actions;
+		i.representedObject = @[path];
+		i.toolTip = path;
+		i.tag = EJECT_TAG;
+	}
+	if (all.count > 1) {
+		NSMenuItem *i = [menu insertItemWithTitle:@"Eject All" action:@selector(ejectDisk:) keyEquivalent:@"" atIndex:at];
+		i.target = actions;
+		i.representedObject = all;
+		i.tag = EJECT_TAG;
+	}
+}
+@end
 
 // The disk browser is part of the launcher; this opens a copy that shows just this disk
 void BeigeBoxBrowseDisk(const char *path)
@@ -1294,6 +1431,8 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 		if (prefs_path && *prefs_path)
 			prefs_file = [[NSString alloc] initWithUTF8String:prefs_path];
 		DiskSetInsertFailedCallback(insert_failed);
+		DiskSetAlreadyMountedCallback(already_mounted);
+		DiskSetEjectFailedCallback(eject_failed);
 		listen_for_programs();
 		listen_for_images();
 		watch_shared_folder();
@@ -1331,6 +1470,19 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 				action:@selector(forceQuit:) keyEquivalent:@""];
 			quit.target = actions;
 			[app_menu insertItem:quit atIndex:[app_menu indexOfItem:item] + 1];
+			NSMenuItem *restart = [[NSMenuItem alloc] initWithTitle:@"Force the Old Mac to Restart\u2026"
+				action:@selector(forceRestart:) keyEquivalent:@""];
+			restart.target = actions;
+			[app_menu insertItem:restart atIndex:[app_menu indexOfItem:quit] + 1];
+			NSMenuItem *off = [[NSMenuItem alloc] initWithTitle:@"Force the Old Mac to Shut Down\u2026"
+				action:@selector(forceShutDown:) keyEquivalent:@""];
+			off.target = actions;
+			[app_menu insertItem:off atIndex:[app_menu indexOfItem:restart] + 1];
+
+			NSMenuItem *internet = [[NSMenuItem alloc] initWithTitle:@"Internet Setup Guide\u2026"
+				action:@selector(openInternetGuide:) keyEquivalent:@""];
+			internet.target = actions;
+			[app_menu insertItem:internet atIndex:[app_menu indexOfItem:item] + 1];
 		}
 
 		// Disks menu (no key equivalents: Command keys belong to the emulated Mac)
@@ -1342,11 +1494,13 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			add_item(disks, @"Show Beige Box Launcher", @selector(showLauncher:), @"");
 			NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Disks" action:nil keyEquivalent:@""];
 			top.submenu = disks;
+			static DisksMenuDelegate *disks_delegate = [[DisksMenuDelegate alloc] init];
+			disks.delegate = disks_delegate;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)1, [main_menu numberOfItems])];
 
-#ifndef SHEEPSHAVER		// These change the old Mac's 68K code
 			NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
 			add_item(view, @"Coherence", @selector(toggleCoherence:), @"");
+#ifndef SHEEPSHAVER		// These change the old Mac's 68K code
 			add_item(view, @"Drive Icons on the Desktop in Coherence", @selector(toggleDriveIcons:), @"");
 			add_item(view, @"Old Menus in the Mac Menu Bar in Coherence", @selector(toggleHostMenus:), @"");
 			[view addItem:[NSMenuItem separatorItem]];
@@ -1358,10 +1512,10 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			look_item.submenu = look;
 			[view addItem:look_item];
 			add_item(view, @"Menus Stay Open After a Click", @selector(toggleMenusStayOpen:), @"");
+#endif
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];
-#endif
 
 			top = [[NSMenuItem alloc] initWithTitle:@"Printing" action:nil keyEquivalent:@""];
 			top.submenu = HostPrintingMenu();

@@ -7,6 +7,15 @@
 struct in_addr our_addr;
 /* host dns address */
 struct in_addr dns_addr;
+
+/* Beige Box: where its web proxy listens on the host (0 = it isn't running) */
+int slirp_web_proxy_port = 0;
+
+void slirp_set_web_proxy(int port)
+{
+    slirp_web_proxy_port = port;
+}
+
 /* host loopback address */
 struct in_addr loopback_addr;
 
@@ -570,7 +579,8 @@ void arp_input(const uint8_t *pkt, int pkt_len)
     switch(ar_op) {
     case ARPOP_REQUEST:
         if (!memcmp(ah->ar_tip, &special_addr, 3)) {
-            if (ah->ar_tip[3] == CTL_DNS || ah->ar_tip[3] == CTL_ALIAS) 
+            if (ah->ar_tip[3] == CTL_DNS || ah->ar_tip[3] == CTL_ALIAS
+             || (ah->ar_tip[3] == CTL_WEB && slirp_web_proxy_port != 0))
                 goto arp_ok;
             for (ex_ptr = exec_list; ex_ptr; ex_ptr = ex_ptr->ex_next) {
                 if (ex_ptr->ex_addr == ah->ar_tip[3])

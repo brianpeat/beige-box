@@ -9,7 +9,7 @@
 // Downloads (StuffIt archives, disk images, ...) pass through unchanged.
 //
 // Inside Basilisk II with slirp networking the host is 10.0.2.2, so the old Mac's
-// browser uses proxy 10.0.2.2, port 8765. http://beigebox/ is a start page.
+// browser uses proxy 10.0.2.2, port 8765. http://beigebox.local/ is a start page.
 //
 // The HTML simplification rules and character table follow Macproxy Classic
 // (https://github.com/rdmark/macproxy_classic, BSD 3-Clause License,
@@ -416,7 +416,7 @@ let startPage = """
 <form action="http://lite.duckduckgo.com/lite/" method="get">
 <b>Search:</b> <input type="text" name="q" size="40"> <input type="submit" value="Search">
 </form>
-<form action="http://beigebox/go" method="get">
+<form action="http://beigebox.local/go" method="get">
 <b>Go to:</b> <input type="text" name="url" size="40"> <input type="submit" value="Go">
 </form>
 </center>
@@ -452,12 +452,22 @@ let setupPage = """
 <html><head><title>Beige Box Web Proxy</title></head><body>
 <h1>Beige Box Web Proxy</h1>
 <p>To browse through Beige Box, set your browser's HTTP proxy to
-<b>10.0.2.2</b>, port <b>\(port)</b>. Then open <b>http://beigebox/</b> for the start page.</p>
+<b>10.0.2.2</b>, port <b>\(port)</b>. Then open <b>http://beigebox.local/</b> for the start page.</p>
 <p>Or use the automatic proxy configuration script <b>http://10.0.2.2:\(port)/proxy.pac</b>
 (iCab: Edit, Preferences, Network, Identity / Proxies).</p>
 <p>In Netscape: Options, Network Preferences, Proxies, Manual Proxy Configuration.</p>
 </body></html>
 """
+
+// For browsers that open the start page without the proxy: MacSurf doesn't need it, as it
+// makes its own secure connections
+let directStartPage: String = {
+	let note = "<p><font size=\"2\">MacSurf makes its own secure connections and doesn't use Beige Box's web proxy.\n"
+		+ "If it can't open a site, try a browser that does use it, such as Internet Explorer.</font></p>"
+	guard let from = startPage.range(of: "<p><font size=\"2\">Type addresses"),
+		  let to = startPage.range(of: "</font></p>", range: from.upperBound..<startPage.endIndex) else { return startPage }
+	return startPage.replacingCharacters(in: from.lowerBound..<to.upperBound, with: note)
+}()
 
 func handleLocal(_ fd: Int32, _ req: ClientRequest, path: String, viaProxy: Bool) {
 	let comps = URLComponents(string: path)
@@ -484,7 +494,8 @@ func handleLocal(_ fd: Int32, _ req: ClientRequest, path: String, viaProxy: Bool
 		sendPage(fd, 302, "<a href=\"\(escapeHTML(target))\">\(escapeHTML(target))</a>", extra: [("Location", target)])
 		return
 	}
-	sendPage(fd, 200, viaProxy ? startPage : setupPage + startPage, headOnly: req.method == "HEAD")
+	let macSurf = req.header("User-Agent")?.contains("MacSurf") ?? false
+	sendPage(fd, 200, viaProxy ? startPage : macSurf ? directStartPage : setupPage + startPage, headOnly: req.method == "HEAD")
 }
 
 // MARK: - Fetching
@@ -642,7 +653,7 @@ func errorPage(_ url: String, _ message: String) -> String {
 	<html><head><title>Can't open page</title></head><body>
 	<h2>Beige Box couldn't open this page</h2>
 	<p><b>\(escapeHTML(url))</b></p><p>\(message)</p>
-	<p><a href="http://beigebox/">Beige Box start page</a></p></body></html>
+	<p><a href="http://beigebox.local/">Beige Box start page</a></p></body></html>
 	"""
 }
 
@@ -746,6 +757,7 @@ func handle(_ fd: Int32) {
 		sendPage(fd, 400, errorPage(req.target, "The address is not valid."))
 		return
 	}
+	// Internet Explorer turns a name without a dot, like beigebox, into www.beigebox.com
 	if host == "beigebox" || host == "start" || host == "beigebox.local"
 		|| host == "midimac" || host == "midimac.local" {	// its old name, for saved bookmarks
 		var path = url.path.isEmpty ? "/" : url.path
@@ -768,8 +780,16 @@ var addr = sockaddr_in()
 addr.sin_family = sa_family_t(AF_INET)
 addr.sin_port = port.bigEndian
 addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-let bound = withUnsafePointer(to: &addr) {
-	$0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+func bindListener() -> Int32 {
+	withUnsafePointer(to: &addr) {
+		$0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+	}
+}
+// After a forced restart, the old Mac's last proxy takes a moment to notice and quit
+var bound = bindListener()
+for _ in 0..<20 where bound != 0 && errno == EADDRINUSE {
+	usleep(250_000)
+	bound = bindListener()
 }
 guard bound == 0, listen(listener, 64) == 0 else {
 	FileHandle.standardError.write("beigebox-proxy: port \(port) is in use; the web proxy is not running\n".data(using: .utf8)!)

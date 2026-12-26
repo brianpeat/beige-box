@@ -41,6 +41,7 @@
 #include "modern_look.h"
 #include "extfs.h"
 #include "guest_drives.h"
+#include "disk.h"
 #include "slot_rom.h"
 #include "video.h"
 #include "video_defs.h"
@@ -1092,7 +1093,7 @@ void VideoResizeTick(void)
 	LowLaunchTick();
 	GuestDriveOpenTick();
 	ExtFSTick();
-	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending() && !ScrollPending() && !GuestDriveOpenPending() && !ModernLookPending()) || SlotROMResizeFilter == 0)
+	if ((resize_pending_id == 0 && pending_desktop == DESKTOP_KEEP && !alert_volume_pending() && !ScrollPending() && !GuestDriveOpenPending() && !DiskEjectPending() && !ModernLookPending()) || SlotROMResizeFilter == 0)
 		return;
 	if (resize_installed && ++resize_quiet_ticks < 120)
 		return;
@@ -1137,6 +1138,7 @@ void VideoGNEFilter(M68kRegisters *r)
 	resize_busy = true;
 	ScrollGNEFilter(r);
 	GuestDriveOpenFilter(r);
+	DiskEjectFilter();
 	LowLaunchGNEFilter();
 	ModernLookGNEFilter(r);
 	HostMenusGNEFilter(r);

@@ -51,6 +51,7 @@ prefs_desc common_prefs_items[] = {
 	{"nocdrom", TYPE_BOOLEAN, false,    "don't install CD-ROM driver"},
 	{"nonet", TYPE_BOOLEAN, false,      "don't use Ethernet"},
 	{"nosound", TYPE_BOOLEAN, false,    "don't enable sound output"},
+	{"alertvolume", TYPE_INT32, false,  "volume of the alert sound in percent, unless set in the Sound control panel"},
 	{"soundoutput", TYPE_STRING, false, "sound output device (\"system\" = the host's own choice; unset = the one for all Beige Box Macs)"},
 	{"webproxy", TYPE_BOOLEAN, false,   "run Beige Box's web proxy for old browsers (started by the app's launcher)"},
 	{"nogui", TYPE_BOOLEAN, false,      "disable GUI"},
@@ -85,6 +86,7 @@ prefs_desc common_prefs_items[] = {
 
 void AddPrefsDefaults(void)
 {
+	PrefsAddBool("webproxy", true);	// Beige Box: on unless turned off, as its starter sees it
 #ifndef PREFS_EDITOR
 	SysAddSerialPrefs();
 #endif
@@ -96,6 +98,7 @@ void AddPrefsDefaults(void)
 	PrefsAddBool("nocdrom", false);
 	PrefsAddBool("nonet", false);
 	PrefsAddBool("nosound", false);
+	PrefsAddInt32("alertvolume", 25);
 	PrefsAddBool("nogui", false);
 	PrefsAddBool("noclipconversion", false);
 	PrefsAddBool("ignoresegv", true);

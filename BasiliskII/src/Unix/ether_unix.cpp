@@ -349,6 +349,9 @@ bool ether_init(void)
 			WarningAlert(str);
 			return false;
 		}
+#ifdef HAVE_FRAMEWORK_COREMIDI
+		slirp_set_web_proxy(PrefsFindBool("webproxy") ? 8765 : 0);	// Beige Box
+#endif
 
 		// Open slirp output pipe
 		int fds[2];

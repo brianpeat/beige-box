@@ -58,7 +58,7 @@ bool keyfile_valid;		// Flag: Keyfile is valid, enable full-screen modes
  *  Video mode information (constructed by VideoInit())
  */
 
-struct VideoInfo VModes[64];
+struct VideoInfo VModes[160];
 
 
 /*
@@ -69,6 +69,7 @@ VidLocals *private_data = NULL;	// Pointer to driver local variables (there is o
 
 static long save_conf_id = APPLE_W_640x480;
 static long save_conf_mode = APPLE_8_BIT;
+static uint32 startup_id = 0;			// Resolution the Mac started with: the default one
 
 
 // Function pointers of imported functions
@@ -165,6 +166,10 @@ static int16 VideoOpen(uint32 pb, VidLocals *csSave)
 	csSave->saveBaseAddr = screen_base;
 	csSave->saveData = VModes[cur_mode].viAppleID;// First mode ...
 	csSave->saveMode = VModes[cur_mode].viAppleMode;
+	// With another default, Mac OS 8.6 switches to it, or to its choice of the others
+	startup_id = csSave->saveData;
+	save_conf_id = csSave->saveData;
+	save_conf_mode = csSave->saveMode;
 	csSave->savePage = 0;
 	csSave->saveVidParms = 0;			// Add the right table
 	csSave->luminanceMapping = false;
@@ -848,7 +853,7 @@ static int16 VideoStatus(uint32 pb, VidLocals *csSave)
 					WriteMacInt32(param + csVerticalLines, 1200);
 					WriteMacInt32(param + csRefreshRate, 75<<16);
 					break;
-				case APPLE_CUSTOM: {
+				default: {
 					uint32 x, y;
 					get_size_of_resolution(work_id, x, y);
 					WriteMacInt32(param + csHorizontalPixels, x);
@@ -976,6 +981,8 @@ static int16 VideoStatus(uint32 pb, VidLocals *csSave)
 							timing = timingUnknown;
 							break;
 					}
+					if (VModes[i].viAppleID == startup_id)
+						flags |= (1<<kModeSafe) | (1<<kModeDefault);
 					WriteMacInt32(param + csTimingData, timing);
 					WriteMacInt32(param + csTimingFlags, flags);
 					return noErr;

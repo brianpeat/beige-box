@@ -30,6 +30,7 @@
 
 #include <string.h>
 #include <pthread.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,7 @@ using std::string;
 #include "cpu_emulation.h"
 #include "main.h"
 #include "macos_util.h"
+#include "extfs_defs.h"
 #include "sys.h"
 #include "prefs.h"
 #include "disk.h"
@@ -75,8 +77,8 @@ const uint8 DiskIcon[258] = {
 
 // Struct for each drive
 struct disk_drive_info {
-	disk_drive_info() : num(0), fh(NULL), start_byte(0), num_blocks(0), to_be_mounted(false), read_only(false), status(0), slot(false) {}
-	disk_drive_info(void *fh_, bool ro) : num(0), fh(fh_), start_byte(0), num_blocks(0), to_be_mounted(false), read_only(ro), status(0), slot(false) {}
+	disk_drive_info() : num(0), fh(NULL), start_byte(0), num_blocks(0), to_be_mounted(false), read_only(false), status(0), slot(false), home_read_only(false) {}
+	disk_drive_info(void *fh_, bool ro) : num(0), fh(fh_), start_byte(0), num_blocks(0), to_be_mounted(false), read_only(ro), status(0), slot(false), home_read_only(false) {}
 
 	void close_fh(void) { Sys_close(fh); }
 
@@ -89,6 +91,8 @@ struct disk_drive_info {
 	bool read_only;		// Flag: force write protection
 	uint32 status;		// Mac address of drive status record
 	bool slot;			// Flag: removable slot for images inserted at run time
+	bool home_read_only;	// How to open it
+	string home;		// A startup disk that became removable: the image that belongs here ("" = none)
 };
 
 // List of drives handled by this driver
@@ -111,6 +115,17 @@ static vector<pending_image> pending_images;
 static pthread_mutex_t pending_lock = PTHREAD_MUTEX_INITIALIZER;
 static void (*insert_failed_callback)(const char *path, bool read_only, const char *reason) = NULL;
 static void insert_pending_images(void);
+static void expire_ejects(void);
+
+// Disks the host wants to eject (any thread may queue them)
+struct pending_eject {
+	string path;
+	int seconds;			// Left for the old Mac to react
+};
+static vector<pending_eject> pending_ejects;
+static vector<mounted_disk> mounted_disks;		// Both protected by pending_lock
+static void (*eject_failed_callback)(const char *path, int error) = NULL;
+static void (*already_mounted_callback)(const mounted_disk &disk) = NULL;
 
 
 /*
@@ -125,6 +140,65 @@ static drive_vec::iterator get_drive_info(int num)
 			return info;
 	}
 	return info;
+}
+
+
+/*
+ *  Mounted volumes
+ */
+
+static const uint32 VCBQHdr = 0x356;
+static const uint32 FCBSPtr = 0x34e;
+static const uint32 SysMap = 0xa58;		// The System file
+
+// Follow a pointer in the old Mac's memory (0 if it can't be one)
+static uint32 read_pointer(uint32 addr)
+{
+#ifdef SHEEPSHAVER
+	const uint32 base = RAMBase;
+#else
+	const uint32 base = RAMBaseMac;
+#endif
+	const uint32 p = ReadMacInt32(addr);
+	return p == 0 || (p & 1) || p - base >= RAMSize ? 0 : p;
+}
+
+// The volume on a drive (its volume control block, 0 = none is mounted)
+static uint32 find_volume(int drive_number)
+{
+	uint32 vcb = read_pointer(VCBQHdr + qHead);
+	for (int i = 0; vcb && i < 64; i++, vcb = read_pointer(vcb + qLink))
+		if ((int16)ReadMacInt16(vcb + vcbDrvNum) == drive_number)
+			return vcb;
+	return 0;
+}
+
+static string volume_name(uint32 vcb)
+{
+	string name;
+	const int length = std::min((int)ReadMacInt8(vcb + vcbVN), 27);
+	for (int i = 1; i <= length; i++)
+		name += (char)ReadMacInt8(vcb + vcbVN + i);
+	return name;
+}
+
+// The volume with the System the old Mac is running, found through its open System file
+static uint32 boot_volume(void)
+{
+	const uint32 first = read_pointer(VCBQHdr + qHead), files = read_pointer(FCBSPtr);
+	const uint32 system = files ? read_pointer(files + ReadMacInt16(SysMap) + fcbVPtr) : 0;
+	uint32 vcb = first;
+	for (int i = 0; vcb && i < 64; i++, vcb = read_pointer(vcb + qLink))
+		if (vcb == system)
+			return vcb;
+	return first;		// It was mounted first
+}
+
+// Did the old Mac start up from this drive?
+static bool is_boot_drive(int drive_number)
+{
+	const uint32 vcb = find_volume(drive_number);
+	return vcb && vcb == boot_volume();
 }
 
 
@@ -394,6 +468,15 @@ int16 DiskPrime(uint32 pb, uint32 dce)
 }
 
 
+// Close the image in a removable slot
+static void free_slot(disk_drive_info &info)
+{
+	info.close_fh();
+	info.fh = NULL;
+	info.to_be_mounted = false;
+}
+
+
 /*
  *  Driver Control() routine
  */
@@ -447,11 +530,8 @@ int16 DiskControl(uint32 pb, uint32 dce)
 			} else if (ReadMacInt8(info->status + dsDiskInPlace) > 0) {
 				SysEject(info->fh);
 				WriteMacInt8(info->status + dsDiskInPlace, 0);
-				if (info->slot) {
-					// Image inserted at run time: close it and free the slot
-					info->close_fh();
-					info->fh = NULL;
-				}
+				if (info->slot)
+					free_slot(*info);
 			}
 			return noErr;
 
@@ -577,6 +657,50 @@ int16 DiskStatus(uint32 pb, uint32 dce)
 }
 
 
+// CD images and other read-only disks that were there at startup look like fixed disks while
+// the old Mac looks for its System. After that they can be ejected, except the one it's using
+static void make_startup_disks_removable(void)
+{
+	drive_vec::iterator info, end = drives.end();
+	for (info = drives.begin(); info != end; ++info)
+		if (!info->slot && info->fh && info->status && info->read_only && !info->to_be_mounted
+		 && ReadMacInt8(info->status + dsDiskInPlace) == 8 && !is_boot_drive(info->num)) {
+			WriteMacInt8(info->status + dsDiskInPlace, 1);
+			info->home = info->path;
+			info->home_read_only = info->read_only;
+			info->slot = true;
+		}
+}
+
+// Keep a list for the host's menus
+static void update_mounted_disks(void)
+{
+	vector<mounted_disk> found;
+	drive_vec::iterator info, end = drives.end();
+	for (info = drives.begin(); info != end; ++info) {
+		const uint32 vcb = info->fh && info->status ? find_volume(info->num) : 0;
+		if (vcb == 0)
+			continue;
+		mounted_disk d;
+		d.name = volume_name(vcb);
+		d.path = info->path;
+		d.can_eject = !is_boot_drive(info->num);
+		found.push_back(d);
+	}
+	pthread_mutex_lock(&pending_lock);
+	mounted_disks.swap(found);
+	pthread_mutex_unlock(&pending_lock);
+}
+
+vector<mounted_disk> DiskMountedDisks(void)
+{
+	pthread_mutex_lock(&pending_lock);
+	vector<mounted_disk> d = mounted_disks;
+	pthread_mutex_unlock(&pending_lock);
+	return d;
+}
+
+
 /*
  *  Driver interrupt routine (1Hz) - check for volumes to be mounted
  */
@@ -586,8 +710,11 @@ void DiskInterrupt(void)
 	if (!acc_run_called)
 		return;
 
+	make_startup_disks_removable();
 	insert_pending_images();
 	mount_mountable_volumes();
+	update_mounted_disks();
+	expire_ejects();
 }
 
 
@@ -611,14 +738,122 @@ void DiskSetInsertFailedCallback(void (*callback)(const char *path, bool read_on
 	insert_failed_callback = callback;
 }
 
-// Is this image file already open in a drive?
-static bool image_in_use(const char *path)
+void DiskSetAlreadyMountedCallback(void (*callback)(const mounted_disk &disk))
+{
+	already_mounted_callback = callback;
+}
+
+// The drive this image file is open in
+static drive_vec::iterator find_image(const char *path)
 {
 	drive_vec::iterator info, end = drives.end();
 	for (info = drives.begin(); info != end; ++info)
 		if (info->fh && SysIsSameFile(info->fh, path))
-			return true;
-	return false;
+			break;
+	return info;
+}
+
+
+/*
+ *  Eject a disk image from the host. The old Mac has to let go of the volume first,
+ *  which it can only do when a program asks for an event (DiskEjectFilter() is called
+ *  by our GetNextEvent filter).
+ */
+
+static const int EJECT_TIMEOUT = 10;		// Seconds
+
+void DiskEjectImage(const char *path)
+{
+	pending_eject e;
+	e.path = path;
+	e.seconds = EJECT_TIMEOUT;
+	pthread_mutex_lock(&pending_lock);
+	pending_ejects.push_back(e);
+	pthread_mutex_unlock(&pending_lock);
+}
+
+void DiskSetEjectFailedCallback(void (*callback)(const char *path, int error))
+{
+	eject_failed_callback = callback;
+}
+
+bool DiskEjectPending(void)
+{
+	pthread_mutex_lock(&pending_lock);
+	const bool pending = !pending_ejects.empty();
+	pthread_mutex_unlock(&pending_lock);
+	return pending;
+}
+
+// Give up on ejecting if no program asks for events
+static void expire_ejects(void)
+{
+	vector<string> expired;
+	pthread_mutex_lock(&pending_lock);
+	for (size_t i = 0; i < pending_ejects.size(); )
+		if (--pending_ejects[i].seconds < 0) {
+			expired.push_back(pending_ejects[i].path);
+			pending_ejects.erase(pending_ejects.begin() + i);
+		} else
+			i++;
+	pthread_mutex_unlock(&pending_lock);
+	for (size_t i = 0; i < expired.size(); i++)
+		if (eject_failed_callback)
+			eject_failed_callback(expired[i].c_str(), DISK_EJECT_NO_ANSWER);
+}
+
+void DiskEjectFilter(void)
+{
+	if (!DiskEjectPending())
+		return;
+	pthread_mutex_lock(&pending_lock);
+	vector<pending_eject> todo;
+	todo.swap(pending_ejects);
+	pthread_mutex_unlock(&pending_lock);
+
+	for (size_t i = 0; i < todo.size(); i++) {
+		const char *path = todo[i].path.c_str();
+		drive_vec::iterator info = find_image(path);
+		if (info == drives.end() || info->status == 0)
+			continue;					// It's gone already
+		int error = noErr;
+		if (is_boot_drive(info->num))
+			error = DISK_EJECT_STARTUP;
+		const uint32 vcb = error == noErr ? find_volume(info->num) : 0;
+		if (vcb) {
+			M68kRegisters r;
+			memset(&r, 0, sizeof(r));
+			r.d[0] = 108;
+			Execute68kTrap(0xa71e, &r);			// NewPtrSysClear()
+			const uint32 pb = r.a[0];
+			if (pb == 0)
+				error = memFullErr;
+			else {
+				WriteMacInt16(pb + ioVRefNum, ReadMacInt16(vcb + vcbVRefNum));
+				memset(&r, 0, sizeof(r));
+				r.a[0] = pb;
+				Execute68kTrap(0xa00e, &r);		// PBUnmountVol()
+				error = (int16)r.d[0];
+				memset(&r, 0, sizeof(r));
+				r.a[0] = pb;
+				Execute68kTrap(0xa01f, &r);		// DisposePtr()
+			}
+		}
+		if (error != noErr) {
+			if (eject_failed_callback)
+				eject_failed_callback(path, error);
+			continue;
+		}
+		WriteMacInt8(info->status + dsDiskInPlace, 0);
+		if (!info->slot) {
+			info->home = info->path;
+			info->home_read_only = info->read_only;
+			info->slot = true;
+		}
+		if (info->fh)
+			free_slot(*info);
+	}
+	update_mounted_disks();
 }
 
 // The old Mac restarted: like a real one, it lets go of the disks that were inserted
@@ -629,11 +864,24 @@ void DiskGuestReset(void)
 	drive_vec::iterator info, end = drives.end();
 	for (info = drives.begin(); info != end; ++info) {
 		info->status = 0;		// Its memory is gone, DiskOpen() makes a new one
-		if (info->slot && info->fh) {
-			info->close_fh();
-			info->fh = NULL;
-		}
+		if (info->slot && info->fh)
+			free_slot(*info);
 	}
+	// The ones from the settings are back, as when Beige Box starts
+	for (info = drives.begin(); info != end; ++info)
+		if (!info->home.empty()) {
+			info->fh = Sys_open(info->home.c_str(), info->home_read_only);
+			if (info->fh) {
+				info->path = info->home;
+				info->read_only = SysIsReadOnly(info->fh);
+				info->slot = false;
+			}
+			info->home.clear();
+		}
+	pthread_mutex_lock(&pending_lock);
+	mounted_disks.clear();
+	pending_ejects.clear();
+	pthread_mutex_unlock(&pending_lock);
 }
 
 static void insert_pending_images(void)
@@ -646,8 +894,20 @@ static void insert_pending_images(void)
 	for (size_t i = 0; i < todo.size(); i++) {
 		const char *path = todo[i].path.c_str();
 		const char *reason = NULL;
-		if (image_in_use(path)) {
-			reason = "This disk image is already in use.";
+		drive_vec::iterator open = find_image(path);
+		if (open != drives.end()) {
+			const uint32 vcb = open->status ? find_volume(open->num) : 0;
+			if (vcb == 0) {
+				// It was put away, but is still in the drive: insert it again
+				if (open->status)
+					DiskMountVolume(open->fh);
+			} else if (already_mounted_callback) {
+				mounted_disk d;
+				d.name = volume_name(vcb);
+				d.path = path;
+				d.can_eject = !is_boot_drive(open->num);
+				already_mounted_callback(d);
+			}
 		} else {
 			drive_vec::iterator info, end = drives.end();
 			for (info = drives.begin(); info != end; ++info)

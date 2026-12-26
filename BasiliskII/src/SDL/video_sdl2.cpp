@@ -92,7 +92,7 @@ extern void (*InterruptHeldOffHook)(void);	// In newcpu.cpp
 using std::vector;
 static vector<VIDEO_MODE> VideoModes;
 
-#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
 #define BEIGEBOX_RESIZE 1
 static volatile Uint32 resize_changed_at = 0;	// When the user last changed the window size (0 = done)
 
@@ -549,7 +549,9 @@ static void add_mode(int type, int width, int height, int resolution_id, int byt
 	// Fill in VideoMode entry
 	VIDEO_MODE mode;
 #ifdef SHEEPSHAVER
-	resolution_id = find_apple_resolution(width, height);
+	const int apple_id = find_apple_resolution(width, height);
+	if (apple_id != APPLE_CUSTOM || resolution_id < BEIGEBOX_ID_MIN)
+		resolution_id = apple_id;
 	mode.viType = type;
 #endif
 	VIDEO_MODE_X = width;
@@ -570,6 +572,9 @@ static void add_coherence_modes(int max_depth)
 		if (SDL_GetDisplayUsableBounds(i, &r) != 0)
 			continue;
 		VIDEO_MODE mode;
+#ifdef SHEEPSHAVER
+		mode.viType = DISPLAY_WINDOW;
+#endif
 		VIDEO_MODE_X = std::min(r.w, 4080) & ~15;	// QuickDraw's rows can't be longer than 16K
 		VIDEO_MODE_Y = r.h;
 		bool have = false;
@@ -1592,7 +1597,27 @@ bool VideoInit(bool classic)
 		int h;
 		int resolution_id;
 	}
-#ifdef SHEEPSHAVER
+#if defined(SHEEPSHAVER) && defined(BEIGEBOX_RESIZE)
+	// Beige Box: every common size that fits the host display. Those without an ID
+	// of Apple's (see find_apple_resolution()) keep the one given here
+	video_modes[] = {
+		{   -1,   -1, 0x80 },
+		{  512,  384, BEIGEBOX_ID_MIN },
+		{  640,  480, 0x81 },
+		{  800,  600, 0x83 },
+		{  832,  624, BEIGEBOX_ID_MIN + 1 },
+		{ 1024,  768, 0x85 },
+		{ 1152,  870, BEIGEBOX_ID_MIN + 2 },
+		{ 1280,  960, BEIGEBOX_ID_MIN + 3 },
+		{ 1280, 1024, 0x88 },
+		{ 1440,  900, BEIGEBOX_ID_MIN + 4 },
+		{ 1600, 1200, 0x89 },
+		{ 1680, 1050, BEIGEBOX_ID_MIN + 5 },
+		{ 1920, 1080, BEIGEBOX_ID_MIN + 6 },
+		{ 1920, 1200, BEIGEBOX_ID_MIN + 7 },
+		{ 0, }
+	};
+#elif defined(SHEEPSHAVER)
 	// Omit Classic resolutions
 	video_modes[] = {
 		{   -1,   -1, 0x80 },
@@ -1648,7 +1673,7 @@ bool VideoInit(bool classic)
 			for (int i = 0; video_modes[i].w != 0; i++) {
 				const int w = video_modes[i].w;
 				const int h = video_modes[i].h;
-#if defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+#ifdef BEIGEBOX_RESIZE
 				// Skip the startup size (already entry 0) and sizes larger than the display
 				if (i > 0 && ((w == default_width && h == default_height) ||
 				              w > sdl_display_width() || h > sdl_display_height()))
@@ -1901,32 +1926,6 @@ static bool is_fullscreen(SDL_Window * window)
 #endif
 }
 
-#ifdef SHEEPSHAVER
-void VideoVBL(void)
-{
-#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
-	BeigeBoxMIDITick(false);
-#endif
-
-	// Emergency quit requested? Then quit
-	if (emerg_quit)
-		QuitEmulator();
-
-	if (toggle_fullscreen)
-		do_toggle_fullscreen();
-	
-	present_sdl_video();
-
-	// Temporarily give up frame buffer lock (this is the point where
-	// we are suspended when the user presses Ctrl-Tab)
-	UNLOCK_FRAME_BUFFER;
-	LOCK_FRAME_BUFFER;
-
-	// Execute video VBL
-	if (private_data != NULL && private_data->interruptsEnabled)
-		VSLDoInterruptService(private_data->vslServiceID);
-}
-#else
 #ifdef BEIGEBOX_RESIZE
 // Beige Box: when the user has finished resizing the window, pick the largest
 // screen size that fits and ask the old Mac to switch to it
@@ -2631,14 +2630,14 @@ static void interrupt_held_off(void)
 }
 #endif
 
-void VideoInterrupt(void)
-{
-	// We must fill in the events queue in the same thread that did call SDL_SetVideoMode()
-	SDL_PumpEvents();
-
 #ifdef BEIGEBOX_RESIZE
+// Called 60 times a second, in the thread that made the window
+static void beigebox_tick(void)
+{
 	last_video_interrupt = SDL_GetTicks();
+#ifndef SHEEPSHAVER
 	InterruptHeldOffHook = interrupt_held_off;
+#endif
 	BeigeBoxMIDITick(coherence_state == COHERENCE_ON);
 	check_window_resize();
 	coherence_tick();
@@ -2649,16 +2648,50 @@ void VideoInterrupt(void)
 	if (coherence_state == COHERENCE_ON && menu_bar_hidden != BeigeBoxMenusShown())
 		coherence_refresh();
 	VideoResizeTick();
+	if (coherence_state != COHERENCE_OFF)
+		toggle_fullscreen = false;		// Not with the see-through window
+}
+#endif
+
+#ifdef SHEEPSHAVER
+void VideoVBL(void)
+{
+#ifdef BEIGEBOX_RESIZE
+	beigebox_tick();
 #endif
 
 	// Emergency quit requested? Then quit
 	if (emerg_quit)
 		QuitEmulator();
 
+	if (toggle_fullscreen)
+		do_toggle_fullscreen();
+	
+	present_sdl_video();
+
+	// Temporarily give up frame buffer lock (this is the point where
+	// we are suspended when the user presses Ctrl-Tab)
+	UNLOCK_FRAME_BUFFER;
+	LOCK_FRAME_BUFFER;
+
+	// Execute video VBL
+	if (private_data != NULL && private_data->interruptsEnabled)
+		VSLDoInterruptService(private_data->vslServiceID);
+}
+#else
+void VideoInterrupt(void)
+{
+	// We must fill in the events queue in the same thread that did call SDL_SetVideoMode()
+	SDL_PumpEvents();
+
 #ifdef BEIGEBOX_RESIZE
-	if (coherence_state != COHERENCE_OFF)
-		toggle_fullscreen = false;		// Not with the see-through window
+	beigebox_tick();
 #endif
+
+	// Emergency quit requested? Then quit
+	if (emerg_quit)
+		QuitEmulator();
+
 	if (toggle_fullscreen)
 		do_toggle_fullscreen();
 

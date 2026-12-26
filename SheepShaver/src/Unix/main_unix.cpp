@@ -185,6 +185,15 @@ const char ROM_FILE_NAME2[] = "Mac OS ROM";
 // FIXME: needs to be >= 0x04000000
 const uintptr RAM_BASE = 0x10000000;		// Base address of RAM
 #endif
+// The emulated PowerPC only reads its code. On macOS, memory that may be executed must also
+// be signed: if some of the ROM was paged out and is needed again, the app gets killed
+// (Code Signature Invalid, Invalid Page).
+#if EMULATED_PPC
+#define MAC_PAGE_EXECUTE 0
+#else
+#define MAC_PAGE_EXECUTE VM_PAGE_EXECUTE
+#endif
+
 const uintptr ROM_BASE = 0x50000000;		// Base address of ROM
 #if REAL_ADDRESSING
 const uint32 ROM_ALIGNMENT = 0x100000;		// ROM must be aligned to a 1MB boundary
@@ -1063,7 +1072,7 @@ int main(int argc, char **argv)
 	}
 	dr_cache_area_mapped = true;
 #if !EMULATED_PPC
-	if (vm_protect((char *)DR_CACHE_BASE, DR_CACHE_SIZE, VM_PAGE_READ | VM_PAGE_WRITE | VM_PAGE_EXECUTE) < 0) {
+	if (vm_protect((char *)DR_CACHE_BASE, DR_CACHE_SIZE, VM_PAGE_READ | VM_PAGE_WRITE | MAC_PAGE_EXECUTE) < 0) {
 		snprintf(str, sizeof(str), GetString(STR_DR_CACHE_MMAP_ERR), strerror(errno));
 		ErrorAlert(str);
 		goto quit;
@@ -1128,7 +1137,7 @@ int main(int argc, char **argv)
 #endif
 	}
 #if !EMULATED_PPC
-	if (vm_protect(RAMBaseHost, RAMSize, VM_PAGE_READ | VM_PAGE_WRITE | VM_PAGE_EXECUTE) < 0) {
+	if (vm_protect(RAMBaseHost, RAMSize, VM_PAGE_READ | VM_PAGE_WRITE | MAC_PAGE_EXECUTE) < 0) {
 		snprintf(str, sizeof(str), GetString(STR_RAM_MMAP_ERR), strerror(errno));
 		ErrorAlert(str);
 		goto quit;
@@ -1154,7 +1163,7 @@ int main(int argc, char **argv)
 		ROMEnd = ROMBase + ROM_AREA_SIZE;
 	}
 #if !EMULATED_PPC
-	if (vm_protect(ROMBaseHost, ROM_AREA_SIZE, VM_PAGE_READ | VM_PAGE_WRITE | VM_PAGE_EXECUTE) < 0) {
+	if (vm_protect(ROMBaseHost, ROM_AREA_SIZE, VM_PAGE_READ | VM_PAGE_WRITE | MAC_PAGE_EXECUTE) < 0) {
 		snprintf(str, sizeof(str), GetString(STR_ROM_MMAP_ERR), strerror(errno));
 		ErrorAlert(str);
 		goto quit;
@@ -1188,7 +1197,7 @@ int main(int argc, char **argv)
 #if !EMULATED_PPC
 	flush_icache_range(ROMBase, ROMBase + ROM_AREA_SIZE);
 #endif
-	vm_protect(ROMBaseHost, ROM_AREA_SIZE, VM_PAGE_READ | VM_PAGE_EXECUTE);
+	vm_protect(ROMBaseHost, ROM_AREA_SIZE, VM_PAGE_READ | MAC_PAGE_EXECUTE);
 
 	// Start 60Hz thread
 	tick_thread_cancel = false;
@@ -1625,8 +1634,14 @@ static void *tick_func(void *arg)
 		}
 
 		// Trigger 60Hz interrupt
+		static int held_off = 0;
 		if (ReadMacInt32(XLM_IRQ_NEST) == 0) {
+			held_off = 0;
 			SetInterruptFlag(INTFLAG_VIA);
+			TriggerInterrupt();
+		} else if (++held_off > 60) {
+			// Beige Box: the old Mac holds its interrupts off, so it has probably crashed.
+			// HandleInterrupt() then does nothing but keep the window and the host's menus alive.
 			TriggerInterrupt();
 		}
 	}

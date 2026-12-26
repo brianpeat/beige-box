@@ -22,6 +22,7 @@
 #define DISK_H
 
 #include <string>
+#include <vector>
 
 const int DiskRefNum = -63;				// RefNum of driver
 const uint16 DiskDriverFlags = 0x6f04;	// Driver flags
@@ -42,6 +43,25 @@ extern std::string DiskImagePath(int drive_number);
 
 // Insert a disk image while running (mounted within a second); any thread
 extern void DiskInsertImage(const char *path, bool read_only);
+
+// Choosing an image that's on the old Mac's desktop already calls this back
+struct mounted_disk {
+	std::string name;		// Volume name (MacRoman)
+	std::string path;		// The image file
+	bool can_eject;			// Not the disk the old Mac started from
+};
+extern void DiskSetAlreadyMountedCallback(void (*callback)(const mounted_disk &disk));
+extern std::vector<mounted_disk> DiskMountedDisks(void);	// Any thread
+
+// Eject an image from the host (any thread). If that fails, the callback gets a Mac error
+// code (fBsyErr: files are open) or one of these
+const int DISK_EJECT_NO_ANSWER = 1;		// No program asked for events
+const int DISK_EJECT_STARTUP = 2;		// The old Mac started from it
+extern void DiskEjectImage(const char *path);
+extern void DiskSetEjectFailedCallback(void (*callback)(const char *path, int error));
+extern bool DiskEjectPending(void);
+extern void DiskEjectFilter(void);		// Called by our GetNextEvent filter
+
 extern void DiskGuestReset(void);		// The old Mac restarted
 extern void DiskSetInsertFailedCallback(void (*callback)(const char *path, bool read_only, const char *reason));
 
