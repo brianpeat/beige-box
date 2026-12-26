@@ -216,6 +216,9 @@ final class SetupController: NSObject, NSWindowDelegate {
         case 0:
             romBox.show(rom?.path)
             romStatus.stringValue = rom.map { "\($0.model.map { $0.macs + ". " } ?? "")\($0.status)" } ?? ""
+            if let rom = rom, rom.works, !rom.path.hasPrefix(ROMFolder.path + "/") {      // See create()
+                romStatus.stringValue += "\n\nBeige Box keeps its own copy, so you can move or delete the original."
+            }
             nextButton.isEnabled = rom?.works == true
         case 1:
             let installing = install.state == .on

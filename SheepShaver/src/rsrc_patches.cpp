@@ -395,8 +395,10 @@ void CheckLoad(uint32 type, int16 id, uint16 *p, uint32 size)
 			p++;
 		}
 
-	} else if (type == FOURCC('l','t','l','k') && id == 0) {
-		D(bug("ltlk 0 found\n"));
+	} else if (type == FOURCC('l','t','l','k')) {
+		// One for each kind of serial hardware and port. Mac OS 8.6 also uses others than
+		// 0, and hung when AppleTalk started, waiting for an SCC that isn't there
+		D(bug("ltlk %d found\n", id));
 #if 1
 		size >>= 1;
 		while (size--) {
