@@ -56,10 +56,15 @@ void XPRAMInit(const char *vmdir)
 	struct tm local;
 	if (localtime_r(&now, &local)) {
 		int32 delta = (int32)local.tm_gmtoff;
-		XPRAM[0xec] = local.tm_isdst > 0 ? 0x80 : 0x00;
-		XPRAM[0xed] = (delta >> 16) & 0xff;
-		XPRAM[0xee] = (delta >> 8) & 0xff;
-		XPRAM[0xef] = delta & 0xff;
+#if POWERPC_ROM
+		uint8 *location = XPRAM + 0x1300 + 0xec;	// It's a part of the NVRAM there
+#else
+		uint8 *location = XPRAM + 0xec;
+#endif
+		location[0] = local.tm_isdst > 0 ? 0x80 : 0x00;
+		location[1] = (delta >> 16) & 0xff;
+		location[2] = (delta >> 8) & 0xff;
+		location[3] = delta & 0xff;
 	}
 #endif
 }

@@ -771,9 +771,13 @@ void TimerInterrupt(void)
 				r.a[1] = tm;
 				// Some tasks (EZVision's) return with a lower interrupt level, which
 				// the next one mustn't start with
+#ifndef SHEEPSHAVER
 				const int level = Get68kInterruptLevel();
+#endif
 				Execute68k(r.a[0], &r);
+#ifndef SHEEPSHAVER
 				Set68kInterruptLevel(level);
+#endif
 				D(bug(" returned from TimeTask\n"));
 			}
 		}

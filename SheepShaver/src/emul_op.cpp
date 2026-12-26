@@ -289,6 +289,10 @@ void EmulOp(M68kRegisters *r, uint32 pc, int selector)
 			CDROMRemount(); // for System 7.x
 			TimerReset();
 			MacOSUtilReset();
+#ifdef HAVE_FRAMEWORK_COREMIDI
+			DiskGuestReset();		// Beige Box
+			ExtFSGuestReset();
+#endif
 			EtherResetCachedAllocation();
 			ether_reset();
 			AudioReset();
@@ -319,6 +323,9 @@ void EmulOp(M68kRegisters *r, uint32 pc, int selector)
 					TimerInterrupt();
 #endif
 					ExecuteNative(NATIVE_VIDEO_VBL);
+#ifdef HAVE_FRAMEWORK_COREMIDI
+					ExtFSTick();			// Beige Box: did the shared folder change?
+#endif
 
 					static int tick_counter = 0;
 					if (++tick_counter >= 60) {

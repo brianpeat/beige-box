@@ -36,6 +36,8 @@
 #include "sysdeps.h"
 
 #include <atomic>
+#include <map>
+#include <string>
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -398,6 +400,116 @@ static void strn2cstr(char *dst, const char *src, int size)
 		*dst++ = c;
 	}
 	*dst = 0;
+}
+
+
+/*
+ *  Beige Box: plain disk images (just the disk, nothing around it) in the shared folder.
+ *  They used to look like Disk Copy's own files, which it then called damaged. The old Mac
+ *  sees them as programs instead: opening one gets to LowLaunch(), which mounts it here.
+ */
+
+static const uint32 IMAGE_TYPE = 0x4150504c;		// 'APPL'
+static const uint32 IMAGE_CREATOR = 0x42426469;		// 'BBdi'
+
+static bool has_extension(const char *path, const char *const *list)
+{
+	const char *ext = strrchr(path, '.');
+	if (ext)
+		for (; *list; list++)
+			if (strcasecmp(ext + 1, *list) == 0)
+				return true;
+	return false;
+}
+
+static bool look_for_disk(const char *path, off_t size)
+{
+	if (size < 400 * 1024 || get_rfork_size(path) > 0)
+		return false;
+	int fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return false;
+	uint8 b[1536], end[4];
+	bool ok = pread(fd, b, sizeof(b), 0) == (ssize_t)sizeof(b)
+		&& pread(fd, end, 4, size - 512) == 4 && memcmp(end, "koly", 4) != 0;		// Modern .dmg
+	close(fd);
+	if (!ok)
+		return false;
+	const uint8 *v = b + 1024;
+	if (v[0] == 'B' && v[1] == 'D') {			// HFS: is all of it there?
+		uint64 blocks = v[18] << 8 | v[19], first = v[28] << 8 | v[29];
+		uint64 block_size = (uint32)v[20] << 24 | v[21] << 16 | v[22] << 8 | v[23];
+		return first * 512 + blocks * block_size <= (uint64)size;
+	}
+	return (v[0] == 0xd2 && v[1] == 0xd7)		// MFS
+		|| (b[0] == 'E' && b[1] == 'R' && b[512] == 'P' && b[513] == 'M');	// Partitioned
+}
+
+// The Finder asks about every file again and again, so remember the answer
+static bool is_plain_image(const char *path)
+{
+	static const char *const extensions[] = {"img", "image", "dsk", "hfv", "iso", "toast", "cdr", NULL};
+	struct stat st;
+	if (!has_extension(path, extensions) || stat(path, &st) < 0 || !S_ISREG(st.st_mode))
+		return false;
+	struct answer { ino_t inode; time_t mtime; off_t size; bool image; };
+	static std::map<std::string, answer> known;
+	std::map<std::string, answer>::iterator i = known.find(path);
+	if (i != known.end() && i->second.inode == st.st_ino && i->second.mtime == st.st_mtime && i->second.size == st.st_size)
+		return i->second.image;
+	answer a = {st.st_ino, st.st_mtime, st.st_size, look_for_disk(path, st.st_size)};
+	known[path] = a;
+	return a.image;
+}
+
+// Finder info as the old Mac should see it
+static void get_guest_finfo(const char *path, uint32 finfo, uint32 fxinfo, bool is_dir)
+{
+	get_finfo(path, finfo, fxinfo, is_dir);
+#ifdef SHEEPSHAVER
+	return;			// Nothing catches the opening of programs in a Power Mac
+#endif
+	if (is_dir)
+		return;
+	// Leave files alone that belong to some other program
+	const uint32 creator = ReadMacInt32(finfo + fdCreator);
+	if ((creator == 0 || creator == 0x6464736b /* 'ddsk' */ || creator == IMAGE_CREATOR) && is_plain_image(path)) {
+		WriteMacInt32(finfo + fdType, IMAGE_TYPE);
+		WriteMacInt32(finfo + fdCreator, IMAGE_CREATOR);
+	}
+}
+
+// What the old Mac sets, without our type and creator: those aren't for the file on the host
+static void set_guest_finfo(const char *path, uint32 finfo, uint32 fxinfo, bool is_dir)
+{
+	const uint32 type = ReadMacInt32(finfo + fdType), creator = ReadMacInt32(finfo + fdCreator);
+	const bool ours = !is_dir && creator == IMAGE_CREATOR;
+	if (ours) {
+		WriteMacInt32(finfo + fdType, 0x726f6864);		// 'rohd', as in the table of extensions
+		WriteMacInt32(finfo + fdCreator, 0x6464736b);	// 'ddsk'
+	}
+	set_finfo(path, finfo, fxinfo, is_dir);
+	if (ours) {
+		WriteMacInt32(finfo + fdType, type);
+		WriteMacInt32(finfo + fdCreator, creator);
+	}
+}
+
+bool ExtFSOpenImage(uint32 spec)
+{
+	if (mounted_vcb == 0 || ReadMacInt16(spec) != ReadMacInt16(mounted_vcb + vcbVRefNum))
+		return false;
+	FSItem *parent = find_fsitem_by_id(ReadMacInt32(spec + 2));
+	if (parent == NULL)
+		return false;
+	char name[32];
+	strn2cstr(name, (char *)Mac2HostAddr(spec + 7), ReadMacInt8(spec + 6) & 31);
+	get_path_for_fsitem(find_fsitem_guest(name, parent));
+	if (!is_plain_image(full_path))
+		return false;
+	static const char *const cds[] = {"iso", "toast", "cdr", NULL};
+	DiskInsertImage(full_path, has_extension(full_path, cds));
+	return true;
 }
 
 
@@ -1387,7 +1499,7 @@ read_next_de:
 #endif
 	WriteMacInt32(pb + ioFlMdDat, TimeToMacTime(st.st_mtime));
 
-	get_finfo(full_path, pb + ioFlFndrInfo, 0, false);
+	get_guest_finfo(full_path, pb + ioFlFndrInfo, 0, false);
 
 	WriteMacInt16(pb + ioFlStBlk, 0);
 	// Report a size whose rounded allocation remains positive in MacOS
@@ -1424,7 +1536,7 @@ static int16 fs_set_file_info(uint32 pb, uint32 dirID)
 		return fnfErr;
 
 	// Set Finder info
-	set_finfo(full_path, pb + ioFlFndrInfo, 0, false);
+	set_guest_finfo(full_path, pb + ioFlFndrInfo, 0, false);
 
 	//!! times
 	return noErr;
@@ -1521,7 +1633,7 @@ read_next_de:
 	WriteMacInt32(pb + ioFlMdDat, TimeToMacTime(mtime));
 	WriteMacInt32(pb + ioFlBkDat, 0);
 
-	get_finfo(full_path, pb + ioFlFndrInfo, pb + ioFlXFndrInfo, S_ISDIR(st.st_mode));
+	get_guest_finfo(full_path, pb + ioFlFndrInfo, pb + ioFlXFndrInfo, S_ISDIR(st.st_mode));
 
 	if (S_ISDIR(st.st_mode)) {
 
@@ -1580,7 +1692,7 @@ static int16 fs_set_cat_info(uint32 pb)
 		return errno2oserr();
 
 	// Set Finder info
-	set_finfo(full_path, pb + ioFlFndrInfo, pb + ioFlXFndrInfo, S_ISDIR(st.st_mode));
+	set_guest_finfo(full_path, pb + ioFlFndrInfo, pb + ioFlXFndrInfo, S_ISDIR(st.st_mode));
 
 	//!! times
 	return noErr;
@@ -1727,7 +1839,7 @@ static int16 fs_open(uint32 pb, uint32 dirID, uint32 vcb, bool resource_fork)
 	WriteMacInt32(fcb + fcbVPtr, vcb);
 	WriteMacInt32(fcb + fcbClmpSize, CLUMP_SIZE);
 
-	get_finfo(full_path, fs_data + fsPB, 0, false);
+	get_guest_finfo(full_path, fs_data + fsPB, 0, false);
 	WriteMacInt32(fcb + fcbFType, ReadMacInt32(fs_data + fsPB + fdType));
 
 	WriteMacInt32(fcb + fcbCatPos, fd);

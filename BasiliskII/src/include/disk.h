@@ -43,7 +43,7 @@ extern std::string DiskImagePath(int drive_number);
 // Insert a disk image while running (mounted within a second); any thread
 extern void DiskInsertImage(const char *path, bool read_only);
 extern void DiskGuestReset(void);		// The old Mac restarted
-extern void DiskSetInsertFailedCallback(void (*callback)(const char *path, const char *reason));
+extern void DiskSetInsertFailedCallback(void (*callback)(const char *path, bool read_only, const char *reason));
 
 extern int16 DiskOpen(uint32 pb, uint32 dce);
 extern int16 DiskPrime(uint32 pb, uint32 dce);

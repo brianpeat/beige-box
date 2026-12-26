@@ -51,6 +51,8 @@ prefs_desc common_prefs_items[] = {
 	{"nocdrom", TYPE_BOOLEAN, false,    "don't install CD-ROM driver"},
 	{"nonet", TYPE_BOOLEAN, false,      "don't use Ethernet"},
 	{"nosound", TYPE_BOOLEAN, false,    "don't enable sound output"},
+	{"soundoutput", TYPE_STRING, false, "sound output device (\"system\" = the host's own choice; unset = the one for all Beige Box Macs)"},
+	{"webproxy", TYPE_BOOLEAN, false,   "run Beige Box's web proxy for old browsers (started by the app's launcher)"},
 	{"nogui", TYPE_BOOLEAN, false,      "disable GUI"},
 	{"noclipconversion", TYPE_BOOLEAN, false, "don't convert clipboard contents"},
 	{"ignoresegv", TYPE_BOOLEAN, false, "ignore illegal memory accesses"},

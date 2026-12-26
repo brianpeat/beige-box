@@ -1904,6 +1904,10 @@ static bool is_fullscreen(SDL_Window * window)
 #ifdef SHEEPSHAVER
 void VideoVBL(void)
 {
+#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+	BeigeBoxMIDITick(false);
+#endif
+
 	// Emergency quit requested? Then quit
 	if (emerg_quit)
 		QuitEmulator();
@@ -2651,7 +2655,7 @@ void VideoInterrupt(void)
 	if (emerg_quit)
 		QuitEmulator();
 
-#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+#ifdef BEIGEBOX_RESIZE
 	if (coherence_state != COHERENCE_OFF)
 		toggle_fullscreen = false;		// Not with the see-through window
 #endif
@@ -3140,7 +3144,7 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
 			switch (ks.sym) {
 				case SDLK_F5: {
 					if (is_hotkey_down(ks) && !PrefsFindBool("hardcursor")) {
-#if defined(__MACOSX__) && defined(HAVE_FRAMEWORK_COREMIDI)
+#ifdef BEIGEBOX_RESIZE
 						if (coherence_state != COHERENCE_OFF)
 							return EVENT_DROP_FROM_QUEUE;
 #endif

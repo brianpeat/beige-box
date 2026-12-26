@@ -18,6 +18,9 @@ enum DiskCopy {
         return try run(["convert", path, folder])
     }
 
+    // An old Mac's disk that today's macOS can't read
+    static func isOldDisk(_ path: String) -> Bool { (try? run(["old", path])) == "yes" }
+
     private static func run(_ args: [String]) throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: (Bundle.main.resourcePath! as NSString).appendingPathComponent("beigebox-image"))

@@ -39,8 +39,12 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
 
     var openedFrom: String? = nil      // The machine that was selected in the launcher
 
-    init(volume: HFSVolume, inUseBy: String?) {
+    let macs: [Machine]                // Offer to start one of these with the disk
+    var onStart: ((Machine) -> Void)?
+
+    init(volume: HFSVolume, inUseBy: String?, macs: [Machine] = []) {
         self.volume = volume
+        self.macs = macs
         self.inUseBy = inUseBy
         queue.maxConcurrentOperationCount = 1
         super.init()
@@ -106,6 +110,36 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
             top.append(b)
         }
 
+        if !macs.isEmpty {
+            let text = NSTextField(wrappingLabelWithString: "No old Mac is running. You can look at the disk here, or start one with this disk mounted.")
+            text.font = .systemFont(ofSize: 12)
+            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let start: NSButton
+            if macs.count == 1 {
+                start = NSButton(title: "Start \(macs[0].name)", target: self, action: #selector(startMac(_:)))
+                start.bezelStyle = .rounded
+            } else {
+                let p = NSPopUpButton(frame: .zero, pullsDown: true)
+                p.addItem(withTitle: "Start")
+                for (i, m) in macs.enumerated() {
+                    let item = NSMenuItem(title: m.name, action: #selector(startMac(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.tag = i
+                    p.menu?.addItem(item)
+                }
+                start = p
+            }
+            start.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let b = NSStackView(views: [text, start])
+            b.orientation = .horizontal
+            b.spacing = 12
+            b.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+            b.wantsLayer = true
+            b.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.1).cgColor
+            top.append(b)
+        }
+
         func button(_ title: String, _ symbol: String, _ action: Selector) -> NSButton {
             let b = NSButton(title: title, image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!,
                              target: self, action: action)
@@ -148,6 +182,11 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
         window.contentView = main
         window.center()
         updateState()
+    }
+
+    @objc func startMac(_ sender: AnyObject) {
+        let i = (sender as? NSMenuItem)?.tag ?? 0
+        if macs.indices.contains(i) { onStart?(macs[i]) }
     }
 
     func contextMenu() -> NSMenu {
@@ -457,6 +496,13 @@ final class DiskBrowser: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NS
             let a = NSAlert()
             a.messageText = "This disk doesn\u{2019}t belong to a machine"
             a.informativeText = "Add it to one in the launcher first."
+            a.beginSheetModal(for: window)
+            return
+        }
+        if m.isPowerPC {
+            let a = NSAlert()
+            a.messageText = "\(m.name) is a Power Mac"
+            a.informativeText = "Mac apps for old programs only work with a 68K Mac for now."
             a.beginSheetModal(for: window)
             return
         }

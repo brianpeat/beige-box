@@ -7,8 +7,10 @@
 //                               the same, and open a program in it. If the machine is
 //                               running already, or another one that has the program's
 //                               disk image, the program opens there
-//   beigebox --config <prefs>   start Basilisk II with any prefs file
+//   beigebox --config <prefs>   start the emulator with any prefs file
 //   beigebox --settings         open the launcher
+// The machine's ROM decides which emulator: Basilisk II for a 68K Mac, SheepShaver for
+// a Power Mac.
 // Machines live in ~/Library/Application Support/Beige Box/Machines.
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -20,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static bool has(int argc, char **argv, const char *arg)
@@ -74,6 +77,27 @@ static void start_proxy(const char *dir, const char *prefs)
 	_exit(1);
 }
 
+// Is it a Power Mac, going by its ROM? (The launcher's ROMInfo.isPowerPC() does the same)
+static bool is_power_mac(const char *prefs)
+{
+	FILE *f = fopen(prefs, "r");
+	if (!f) return false;
+	char line[PATH_MAX + 64], rom[PATH_MAX] = "";
+	while (!rom[0] && fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (strncmp(line, "rom ", 4) == 0) snprintf(rom, sizeof(rom), "%s", line + 4);
+	}
+	fclose(f);
+	struct stat st;
+	if (stat(rom, &st) != 0) return false;
+	if (st.st_size == 4 << 20) return true;
+	char start[11] = "";
+	if (!(f = fopen(rom, "r"))) return false;
+	bool power = fread(start, sizeof(start), 1, f) == 1 && memcmp(start, "<CHRP-BOOT>", 11) == 0;	// A Mac OS ROM file
+	fclose(f);
+	return power;
+}
+
 static bool same_file(const char *a, const char *b)
 {
 	char x[PATH_MAX], y[PATH_MAX];
@@ -124,11 +148,13 @@ static bool find_running(const char *prefs, const char *disk, char *found, size_
 	FILE *f = popen("/bin/ps -axww -o args=", "r");
 	if (!f) return false;
 	char line[4 * PATH_MAX];
-	const char *key = "/Contents/MacOS/BasiliskII --config ";
+	const char *keys[] = {"/Contents/MacOS/BasiliskII --config ", "/Contents/MacOS/SheepShaver --config "};
 	bool exact = false, other = false;
 	while (fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = 0;
+		const char *key = keys[0];
 		char *p = strstr(line, key);
+		if (!p) p = strstr(line, key = keys[1]);
 		if (!p || exact) continue;
 		p += strlen(key);
 		char *more = strstr(p, "/prefs --");
@@ -155,6 +181,11 @@ static void send_open(const char *prefs, const char *program)
 		CFSTR("io.github.brianpeat.beigebox.open"), object, info, true);
 }
 
+static void choose_emulator(char *path, size_t size, const char *dir, const char *prefs)
+{
+	snprintf(path, size, "%s/%s", dir, is_power_mac(prefs) ? "SheepShaver" : "BasiliskII");
+}
+
 int main(int argc, char **argv)
 {
 	char path[PATH_MAX], real[PATH_MAX];
@@ -162,10 +193,15 @@ int main(int argc, char **argv)
 	if (_NSGetExecutablePath(path, &size) != 0 || !realpath(path, real)) return 1;
 	const char *dir = dirname(real);
 	char emulator[PATH_MAX], launcher[PATH_MAX];
-	snprintf(emulator, sizeof(emulator), "%s/BasiliskII", dir);
 	snprintf(launcher, sizeof(launcher), "%s/../Resources/Beige Box Launcher.app", dir);
 
-	if (has(argc, argv, "--config")) become(emulator, argv);
+	if (has(argc, argv, "--config")) {
+		const char *prefs = "";
+		for (int i = 1; i < argc - 1; i++)
+			if (strcmp(argv[i], "--config") == 0) prefs = argv[i + 1];
+		choose_emulator(emulator, sizeof(emulator), dir, prefs);
+		become(emulator, argv);
+	}
 
 	if (argc >= 3 && strcmp(argv[1], "--machine") == 0 && argv[2][0]) {
 		char prefs[PATH_MAX];
@@ -184,6 +220,7 @@ int main(int argc, char **argv)
 		start_proxy(dir, prefs);
 		argv[1] = "--config";
 		argv[2] = prefs;
+		choose_emulator(emulator, sizeof(emulator), dir, prefs);
 		become(emulator, argv);
 	}
 

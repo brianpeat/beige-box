@@ -21,7 +21,7 @@
     <key>CFBundleTypeRole</key><string>Viewer</string>
     <key>LSHandlerRank</key><string>Alternate</string>
     <key>CFBundleTypeExtensions</key>
-    <array><string>dsk</string><string>hfv</string><string>img</string><string>image</string><string>toast</string><string>iso</string></array>
+    <array><string>dsk</string><string>hfv</string><string>img</string><string>image</string><string>toast</string><string>iso</string><string>cdr</string><string>dc42</string></array>
   </dict>
 </array>
 </dict></plist>

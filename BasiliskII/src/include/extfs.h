@@ -32,6 +32,7 @@ extern void ExtFSTick(void);
 extern void ExtFSGuestReset(void);
 extern const char *ExtFSRootPath(void);
 extern bool ExtFSIsVolume(uint32 vcb);			// Is this volume (VCB) the shared folder?
+extern bool ExtFSOpenImage(uint32 spec);		// Mounts the plain disk image at an FSSpec; false if it isn't one
 
 extern int16 ExtFSComm(uint16 message, uint32 paramBlock, uint32 globalsPtr);
 extern int16 ExtFSHFS(uint32 vcb, uint16 selectCode, uint32 paramBlock, uint32 globalsPtr, int16 fsid);

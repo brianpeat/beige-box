@@ -1,13 +1,15 @@
 #!/bin/sh
-# Build "Beige Box.app" from the Unix Basilisk II build.
+# Build "Beige Box.app" from the Unix builds of Basilisk II and SheepShaver.
 # Usage: BeigeBox/make_app.sh [output-dir]   (run from the repo root, after building
-# BasiliskII in BasiliskII/src/Unix)
+# them in BasiliskII/src/Unix and SheepShaver/src/Unix; see BEIGE_BOX.md)
 # Made for this Mac's processor; ARCHS="arm64 x86_64" makes the launcher and tools for both.
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/build}"
 BIN="${BIN:-$ROOT/BasiliskII/src/Unix/BasiliskII}"
+PPC_BIN="${PPC_BIN:-$ROOT/SheepShaver/src/Unix/SheepShaver}"
 APP="$OUT/Beige Box.app"
+[ -x "$PPC_BIN" ] || { echo "Build SheepShaver in SheepShaver/src/Unix first" >&2; exit 1; }
 [ -x "$BIN" ] || { echo "Build BasiliskII in BasiliskII/src/Unix first" >&2; exit 1; }
 ARCHS="${ARCHS:-$(uname -m)}"
 MIN=11.0		# The oldest macOS, as in Info.plist
@@ -25,6 +27,7 @@ swift_build() {
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BasiliskII"
+cp "$PPC_BIN" "$APP/Contents/MacOS/SheepShaver"
 clang -Os -Wall $CFLAGS_ARCH -o "$APP/Contents/MacOS/beigebox" "$ROOT/BeigeBox/Starter/main.c" -framework CoreFoundation
 cp "$ROOT/BeigeBox/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/BeigeBox/prefs.template" "$APP/Contents/Resources/prefs.template"
@@ -34,7 +37,7 @@ if [ -n "$LIBS" ]; then
   mkdir -p "$APP/Contents/Frameworks"
   cp "$LIBS/lib/libSDL3.dylib" "$LIBS/lib/libSDL2-2.0.0.dylib" "$APP/Contents/Frameworks/"
   cp -R "$LIBS/licenses" "$APP/Contents/Resources/Licenses"
-  cp "$ROOT/BasiliskII/COPYING" "$APP/Contents/Resources/Licenses/Beige Box and Basilisk II (GPL 2).txt"
+  cp "$ROOT/BasiliskII/COPYING" "$APP/Contents/Resources/Licenses/Beige Box, Basilisk II and SheepShaver (GPL 2).txt"
 fi
 # Launcher (machines, settings, disk browser)
 SET="$APP/Contents/Resources/Beige Box Launcher.app"
@@ -68,6 +71,7 @@ sign() {
 find "$SET/Contents/Resources/hfsutils" -type f -perm -u+x | while read -r f; do sign "$f"; done
 sign "$SET/Contents/Resources/beigebox-image"
 sign "$APP/Contents/MacOS/BasiliskII"
+sign "$APP/Contents/MacOS/SheepShaver"
 if [ -n "$LIBS" ]; then for f in "$APP"/Contents/Frameworks/*.dylib; do sign "$f"; done; fi
 sign "$APP/Contents/Helpers/beigebox-proxy"
 sign "$SET"

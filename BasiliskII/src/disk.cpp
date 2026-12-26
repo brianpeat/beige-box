@@ -102,14 +102,14 @@ uint32 DiskIconAddr;
 static bool acc_run_called = false;
 
 // Disk images waiting to be inserted into a free slot (any thread may queue them)
-static const int NUM_IMAGE_SLOTS = 4;
+static const int NUM_IMAGE_SLOTS = 8;
 struct pending_image {
 	string path;
 	bool read_only;
 };
 static vector<pending_image> pending_images;
 static pthread_mutex_t pending_lock = PTHREAD_MUTEX_INITIALIZER;
-static void (*insert_failed_callback)(const char *path, const char *reason) = NULL;
+static void (*insert_failed_callback)(const char *path, bool read_only, const char *reason) = NULL;
 static void insert_pending_images(void);
 
 
@@ -606,7 +606,7 @@ void DiskInsertImage(const char *path, bool read_only)
 	pthread_mutex_unlock(&pending_lock);
 }
 
-void DiskSetInsertFailedCallback(void (*callback)(const char *path, const char *reason))
+void DiskSetInsertFailedCallback(void (*callback)(const char *path, bool read_only, const char *reason))
 {
 	insert_failed_callback = callback;
 }
@@ -670,6 +670,6 @@ static void insert_pending_images(void)
 			}
 		}
 		if (reason && insert_failed_callback)
-			insert_failed_callback(path, reason);
+			insert_failed_callback(path, todo[i].read_only, reason);
 	}
 }

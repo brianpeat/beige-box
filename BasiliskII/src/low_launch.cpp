@@ -31,6 +31,9 @@
  *  The Finder has its own _Launch, but doesn't always use it, so changing the trap
  *  table isn't enough. We change the first two words of the Process Manager's routine
  *  (in the system heap), which all of them end up in, and put them back while it runs.
+ *
+ *  Plain disk images in the shared folder look like programs to the old Mac (see
+ *  extfs.cpp), so that opening one gets here too: we mount it instead.
  */
 
 #include <vector>
@@ -41,6 +44,7 @@
 #include "emul_op.h"
 #include "prefs.h"
 #include "slot_rom.h"
+#include "extfs.h"
 #include "low_launch.h"
 
 #define DEBUG 0
@@ -71,7 +75,7 @@ void LowLaunchReset(void)
 void LowLaunchTick(void)
 {
 	const uint32 zone = ReadMacInt32(SysZone), launch = ReadMacInt32(LaunchTrap);
-	if (RAMSize > LIMIT && zone < RAMSize && launch > zone && launch < ReadMacInt32(zone))	// bkLim
+	if (zone < RAMSize && launch > zone && launch < ReadMacInt32(zone))	// bkLim
 		launch_routine = launch;
 }
 
@@ -84,7 +88,7 @@ static void remove_patch(void)
 
 void LowLaunchGNEFilter(void)
 {
-	if (RAMSize <= LIMIT || PrefsFindBool("nolowlaunch") || launch_routine == patched || launch_routine == 0)
+	if (launch_routine == patched || launch_routine == 0)
 		return;
 	remove_patch();
 	old_code = ReadMacInt32(launch_routine);
@@ -279,15 +283,20 @@ static bool needs_low_memory(uint32 spec, uint32 &need)
 
 void LowLaunch(M68kRegisters *r)
 {
+	const uint32 pb = r->a[0], spec = ReadMacInt32(pb + 16);
+	const bool extended = ReadMacInt16(pb + 6) == 0x4c43;
+	if (extended && spec && ExtFSOpenImage(spec)) {
+		r->d[0] = (uint32)-128;		// userCanceledErr: the Finder says nothing. Our rts goes back to it
+		return;
+	}
 	const uint32 routine = patched;
 	remove_patch();
 	give_back_all(r);
-	const uint32 pb = r->a[0], spec = ReadMacInt32(pb + 16);
 	// Only the System 7 kind, from a program that goes on running ("LC", launchContinue):
 	// the older kind doesn't come back
-	if (ReadMacInt16(pb + 6) == 0x4c43 && (ReadMacInt16(pb + 14) & 0x4000)) {
+	if (extended && (ReadMacInt16(pb + 14) & 0x4000)) {
 		uint32 need = 0;
-		if (spec && needs_low_memory(spec, need) && !take_high_memory(r, need))
+		if (RAMSize > LIMIT && !PrefsFindBool("nolowlaunch") && spec && needs_low_memory(spec, need) && !take_high_memory(r, need))
 			give_back_all(r);
 		D(bug("LowLaunch: %.*s, took %d blocks\n", ReadMacInt8(spec + 6), (char *)Mac2HostAddr(spec + 7), (int)blocks.size()));
 		r->a[7] -= 4;

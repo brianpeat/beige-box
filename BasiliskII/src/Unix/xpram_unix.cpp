@@ -119,7 +119,11 @@ void LoadXPRAM(const char *vmdir)
 		extern std::string UserPrefsPath;	// from prefs_unix.cpp
 		size_t slash = UserPrefsPath.rfind('/');
 		if (slash != std::string::npos && slash + 7 < sizeof(xpram_path))
+#if POWERPC_ROM
+			snprintf(xpram_path, sizeof(xpram_path), "%s/nvram", UserPrefsPath.substr(0, slash).c_str());
+#else
 			snprintf(xpram_path, sizeof(xpram_path), "%s/xpram", UserPrefsPath.substr(0, slash).c_str());
+#endif
 		else
 			build_default_xpram_path();
 	}

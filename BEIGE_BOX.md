@@ -22,12 +22,14 @@ MIDI apps that are already set up stay connected. The first time Beige Box runs,
 it moves your machines and settings from the old Midi Mac folder to its own.
 
 It was inspired by Midi vMac, a Mini vMac build that did the same for a Mac Plus.
-Basilisk II emulates 68040 Macs, so Beige Box runs System 7.5 to Mac OS 8.1 at
-any screen size.
+Basilisk II emulates 68040 Macs, which run System 7.5 to Mac OS 8.1 at any screen
+size. With a Power Mac's ROM, Beige Box uses SheepShaver, from the same project, for a
+Power Mac that runs System 7.6 to Mac OS 9.0.4.
 
 ## What works
 
-Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
+Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM (for Power Macs,
+see *Power Macs*):
 
 | | Status |
 |---|---|
@@ -36,7 +38,7 @@ Tested on an Apple Silicon Mac running macOS 26, with a Quadra 650 ROM:
 | System 7.6.1 (stock install) | Works |
 | System 7.5.x | Works |
 | Shared folder with the host (`extfs`) | Works on System 7.6 and later (needs File System Manager 1.2); open windows update on their own |
-| Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, Disk Copy .img and .dc42, ShrinkWrap .img, modern .dmg, 400K MFS disks from 1984-86; not .moof or .a2r); up to four at a time |
+| Mounting disk images while running | Works (raw HFS images, partitioned images, .iso/.cdr/.toast, Disk Copy .img and .dc42, ShrinkWrap .img, modern .dmg, 400K MFS disks from 1984-86; not .moof or .a2r); up to eight at a time |
 | Drag and drop from the host | Works |
 | Screen sizes in the Monitors control panel | 512×384 up to the size of your display |
 | Resizing the window resizes the old Mac's screen | Works (tested wider and narrower in the Finder) |
@@ -93,8 +95,10 @@ program sets, including MIDI's 31,250 baud.
 
 Beige Box does not include any Apple software. You need:
 
-- A **Mac ROM file**. A Quadra 650 (or other 68040 Mac) ROM is recommended.
-- A **startup disk image** with System 7.5 to 7.6.1 (or Mac OS 8.1) installed.
+- A **Mac ROM file**. A Quadra 650 (or other 68040 Mac) ROM is recommended; for a Power
+  Mac, one of those in *Power Macs*.
+- A **startup disk image** with System 7.5 to 7.6.1 (or Mac OS 8.1) installed. A Power
+  Mac needs System 7.6 to Mac OS 9.0.4.
 
 Both are copyrighted by Apple; use ones you own.
 
@@ -106,11 +110,14 @@ Install the dependencies with Homebrew:
 brew install sdl2 mpfr gmp autoconf automake
 ```
 
-Then build Basilisk II and package the app:
+Then build Basilisk II and SheepShaver, and package the app:
 
 ```
 cd BasiliskII/src/Unix
 ./autogen.sh
+make
+cd ../../../SheepShaver/src/Unix
+./autogen.sh --enable-sdl-video --enable-sdl-audio --without-gtk --without-esd
 make
 cd ../../..
 BeigeBox/make_app.sh
@@ -184,9 +191,9 @@ The settings have three tabs:
 **ROMs** go in `~/Library/Application Support/Beige Box/ROMs` (**Open ROMs Folder**
 in the ROM tab); everything there shows up in the menu. **Add ROM…** copies a ROM
 there, or uses it where it is. Beige Box can use 512 KB and 1 MB ROMs from the Mac
-IIci to the 68040 Macs. Older ROMs, and those of Power Macs and the Quadra AV
-models, are listed but won't start. The recommended one is the Quadra 650's
-(checksum F1ACAD13), the only one tested.
+IIci to the 68040 Macs, and some 4 MB ones of Power Macs (see *Power Macs*). Older
+ROMs, and those of the Quadra AV models, are listed but won't start. The recommended
+one is the Quadra 650's (checksum F1ACAD13), the only 68K one tested.
 
 **Preferences…** (bottom right of the launcher) holds what applies to every machine:
 for now, which sound output they play through. A machine can have its own choice in
@@ -198,6 +205,33 @@ choice and control panel settings). The first time the launcher opens, an older
 single `prefs` file becomes the first machine and is kept as `prefs (before
 machines)`. The support folder also has a `Shared` folder. Anything you put in a
 machine's shared folder appears on the old Mac as a disk called **Shared**.
+
+### Power Macs
+
+The ROM decides what kind of Mac a machine is. With one of these it's a Power Mac, run by
+SheepShaver instead of Basilisk II:
+
+| ROM | Checksum |
+|---|---|
+| Power Macintosh 7300, 7600, 8600, 9600 | 960E4BE9, 960FC647 |
+| Power Macintosh 7200, 7500, 8500, 9500 | 9630C68B, 96CD923D |
+| Performa 6400 | 6F5724C0 |
+| Power Macintosh 6500 | 6E92FE08 |
+| The **Mac OS ROM** file from the System Folder of a Mac OS 8.5 to 9.0.4 CD | the one from 8.6 is tested |
+
+Each starts from the Mac OS 7.6.1 and 8.6 CDs (the last one only from 8.6). ROMs of the
+6100, 7100 and 8100, the 5200 to 6300, the PowerBooks, the G3 Macs and the Pippin don't work.
+Mac OS 9.1 and later, and Mac OS X, don't either.
+
+- Keep a 68K Mac for old music programs. Programs that use the serial chip directly, like
+  Deluxe Music, need a 68K Mac: a Power Mac's ports only work through the Serial Driver.
+- These also only work on a 68K Mac: Coherence, OS X windows, menus that stay open,
+  resizing the screen with the window, scrolling by scroll bar, Mac apps for old programs,
+  keeping older programs below 16 MB, and opening a disk image by double-clicking it
+  inside the old Mac.
+- The shared folder, mounting disk images while it runs, the disk browser and
+  snapshots are the same as on a 68K Mac.
+- There's no JIT, so PowerPC programs run in the interpreter.
 
 ### Snapshots
 
@@ -258,11 +292,13 @@ The emulator window has three buttons at the right of its title bar, also in the
 **Disks** menu:
 
 - **Mount Disk Image** (disk with a plus): mounts images on the old Mac's desktop
-  while it runs, without adding them to Settings. Up to four at a time. CD images
+  while it runs, without adding them to Settings. Up to eight at a time. CD images
   (.iso, .cdr, .toast) mount read-only. Modern .dmg images are converted to a plain
   copy in `~/Library/Application Support/Beige Box/Converted` first. To remove an
   image, drag it to the Trash or choose **Put Away** on the old Mac. Images mounted
-  this way are also gone after a restart of the old Mac.
+  this way are also gone after a restart of the old Mac. If the host's Finder was asked
+  to open an old image before, macOS keeps the file locked without showing a disk; Beige
+  Box then ejects it there and mounts it.
 - **Open Shared Folder** (folder): shows the shared folder in the Finder.
 - **Settings** (gear).
 
@@ -283,6 +319,32 @@ it to the Shared disk, keeping its resource fork, type and creator. Hold Option
 while dropping to copy a disk image instead of mounting it. Files added to the
 shared folder on the host show up in open windows on the old Mac within a few
 seconds.
+
+Inside the old Mac, double-clicking a plain disk image on the Shared disk (.img, .dsk,
+.hfv, .image, .iso, .toast, .cdr) mounts it too. They look like programs there, so that
+opening one comes to Beige Box instead of Disk Copy, which calls such images damaged.
+This doesn't work for images copied to one of the old Mac's own disks.
+
+### Opening disk images from the host's Finder
+
+Double-clicking an old disk image on your modern Mac normally fails: macOS sends it to
+DiskImageMounter, which can't read it. Beige Box marks the old Mac images it comes across so
+that they open with Beige Box instead (macOS 12 or later). It does that for images in a
+running machine's shared folder, and for any you mount in Beige Box or open with it. For
+others, right-click the image and choose **Open With > Beige Box Launcher** once.
+
+- If a machine is running, the image appears on its desktop. If several are, Beige Box asks
+  which one.
+- If none is, the image opens in the disk browser, with a button that starts a machine with it.
+- Only that file is marked, not every .img. Modern images, and files that open with another
+  app already (such as .dsk with Mini vMac or .toast with Toast), are left alone.
+
+### Force Quit
+
+When a program on the old Mac is stuck, choose **Beige Box > Force Quit in the Old
+Mac…**, then click **Force Quit** in the old Mac's box. It presses
+Command-Option-Escape there; macOS keeps those keys for itself. Restart the old Mac
+soon afterwards.
 
 ### Web proxy for old browsers
 

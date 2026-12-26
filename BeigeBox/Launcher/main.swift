@@ -5,6 +5,8 @@
 //        "Beige Box Launcher" --auto             start the auto-start machine if
 //                                               there is one (hold Option to skip)
 //        "Beige Box Launcher" --browse <image>   just the disk browser, for one disk
+//        "Beige Box Launcher" --mark <path>...   make the old Mac disk images there open
+//                                               in Beige Box (HostOpen.swift), then quit
 //        "Beige Box Launcher" <prefs> [--running] [--start <app>]
 //                                               edit one prefs file, then quit
 
@@ -328,7 +330,7 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
             autoPopup.selectItem(at: 0)
         }
         hint.stringValue = machines.isEmpty
-            ? "To get started, click New Machine. You\u{2019}ll need a Mac ROM file and a disk or CD image with System 7.5 to Mac OS 8.1."
+            ? "To get started, click New Machine. You\u{2019}ll need a Mac ROM file and a disk or CD image with System 7.5 to Mac OS 9.0.4."
             : (settings.autoStart != nil
                 ? "Hold Option while opening Beige Box to see this window instead of starting \(settings.autoStart!)."
                 : "Click a Mac\u{2019}s play button to start it, or its gear for settings. Each Mac is its own set of settings and disks.")
@@ -359,7 +361,17 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
     @objc func showPreferences() { preferences.show() }
 
     @objc func startSelected() {
-        guard let m = selectedMachine else { return }
+        if let m = selectedMachine { start(m) }
+    }
+
+    // done is called once it's on its way
+    func start(_ m: Machine, mounting image: String? = nil, done: (() -> Void)? = nil) {
+        running = Machine.runningProcesses()
+        if let i = image, let pid = running[m.prefsPath] {
+            HostOpen.mount([i], prefs: m.prefsPath, pid: pid)
+            done?()
+            return
+        }
         if let pid = running[m.prefsPath], let app = NSRunningApplication(processIdentifier: pid) {
             app.activate()
             return
@@ -375,8 +387,8 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
             alert("\(m.name) has no disks", "Add a startup disk in its settings first.") { self.openSettings(m) }
             return
         }
-        m.start { error in
-            if let e = error { self.alert("Could not start \(m.name)", e.localizedDescription) }
+        m.start(mounting: image) { error in
+            if let e = error { self.alert("Could not start \(m.name)", e.localizedDescription) } else { done?() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.refreshRunning() }
         }
     }
@@ -592,7 +604,8 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         return found
     }
 
-    func browse(_ path: String) {
+    // offerStart: with buttons to start a Mac that has this disk
+    func browse(_ path: String, offerStart: Bool = false) {
         if let b = browsers.first(where: { $0.volume.originalPath == path }) {
             b.window.makeKeyAndOrderFront(nil)
             return
@@ -600,12 +613,23 @@ final class LauncherController: NSObject, NSWindowDelegate, NSMenuItemValidation
         do {
             let v = try HFSVolume(path: path, allowSnapshot: true)
             let user = machineUsing(path)
-            let b = DiskBrowser(volume: v, inUseBy: v.isSnapshot && user?.1 == true ? user?.0.name : nil)
+            let b = DiskBrowser(volume: v, inUseBy: v.isSnapshot && user?.1 == true ? user?.0.name : nil,
+                                macs: offerStart && user == nil ? machines : [])
+            b.onStart = { [weak self, weak b] m in self?.start(m, mounting: path) { b?.window.close() } }
             b.openedFrom = selectedMachine?.name
             b.onClose = { [weak self, weak b] in self?.browsers.removeAll { $0 === b } }
             browsers.append(b)
             b.window.makeKeyAndOrderFront(nil)
         } catch {
+            if offerStart, !machines.isEmpty, DiskCopy.isOldDisk(path) {
+                // Such as a 400K disk: only the old Mac can read those
+                if let m = chooseMac(machines, "No old Mac is running",
+                                     "The disk browser can\u{2019}t show \((path as NSString).lastPathComponent), but an old Mac can open it.",
+                                     button: "Start") {
+                    start(m, mounting: path) { HostOpen.quitIfDone() }
+                }
+                return
+            }
             alert("Can't open \((path as NSString).lastPathComponent)", error.localizedDescription)
         }
     }
@@ -706,9 +730,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        guard let l = launcher else { return }
-        for f in filenames { l.browse(f) }
         sender.reply(toOpenOrPrint: .success)
+        openedFiles = true
+        guard let l = launcher else {
+            // This copy of the launcher only shows one Mac's settings
+            let config = NSWorkspace.OpenConfiguration()
+            config.createsNewApplicationInstance = true
+            NSWorkspace.shared.open(filenames.map { URL(fileURLWithPath: $0) }, withApplicationAt: Bundle.main.bundleURL,
+                                    configuration: config)
+            return
+        }
+        // Once the launcher has finished starting
+        DispatchQueue.main.async { l.openImages(filenames) }
+    }
+
+    // Opened for a disk image, the launcher's own window stays away
+    var showsWindow = false, openedFiles = false
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        guard showsWindow, !openedFiles, let l = launcher else { return }
+        l.window.makeKeyAndOrderFront(nil)
+        if l.machines.isEmpty { l.newMachine() }       // The first time: set one up
     }
 }
 
@@ -787,6 +829,7 @@ func showInDock(_ show: Bool) {
 // MARK: - Main
 
 let args = CommandLine.arguments
+if args.count >= 2, args[1] == "--mark" { HostOpen.mark(Array(args.dropFirst(2))); exit(0) }
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
@@ -833,8 +876,7 @@ if args.count >= 2, !args[1].hasPrefix("-") {
         launcher.browse(args[2])
         if launcher.browsers.isEmpty { exit(1) }
     } else {
-        launcher.window.makeKeyAndOrderFront(nil)
-        if launcher.machines.isEmpty { launcher.newMachine() }       // The first time: set one up
+        delegate.showsWindow = true
     }
 }
 app.activate(ignoringOtherApps: true)

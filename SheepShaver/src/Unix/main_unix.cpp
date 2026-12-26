@@ -95,6 +95,9 @@
 #include <string>
 
 #include "sysdeps.h"
+#if defined(__APPLE__) && defined(HAVE_FRAMEWORK_COREMIDI)
+#include "beigebox_ui.h"
+#endif
 #include "main.h"
 #include "version.h"
 #include "prefs.h"
@@ -951,6 +954,13 @@ int main(int argc, char **argv)
 	// HACK: disable these shortcuts, while leaving all other pieces of SDL2's
 	// menu bar in-place.
 	disable_SDL2_macosx_menu_bar_keyboard_shortcuts();
+#endif
+#ifdef HAVE_FRAMEWORK_COREMIDI
+	// Beige Box: its menus
+	{
+		extern std::string UserPrefsPath;
+		BeigeBoxInstallMenu(UserPrefsPath.c_str());
+	}
 #endif
 #endif
 	

@@ -25,11 +25,13 @@
 #include <mach-o/dyld.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
+#include <atomic>
 #include <initializer_list>
 #include <string>
 #include <vector>
 
 #include "sysdeps.h"
+#include "adb.h"
 #include "disk.h"
 #include "extfs.h"
 #include "guest_drives.h"
@@ -302,10 +304,36 @@ static void convert_and_mount(NSString *path)
 	});
 }
 
+// Old Mac disk images that macOS would open itself (and can't read) open in Beige Box instead
+// when they're double-clicked in the host's Finder. Path is an image, or a folder of them.
+// The launcher does it: see BeigeBox/Launcher/HostOpen.swift
+static void open_on_host_with_beige_box(NSString *path)
+{
+	NSString *launcher = bundle_resource(@"Beige Box Launcher.app/Contents/MacOS/Beige Box Launcher");
+	if (path == nil || launcher == nil || ![[NSFileManager defaultManager] isExecutableFileAtPath:launcher])
+		return;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		@autoreleasepool {
+			NSTask *t = [[[NSTask alloc] init] autorelease];
+			t.launchPath = launcher;
+			t.arguments = @[@"--mark", path];
+			t.standardOutput = t.standardError = [NSFileHandle fileHandleWithNullDevice];
+			@try {
+				[t launch];
+				[t waitUntilExit];
+			} @catch (NSException *e) {
+			}
+		}
+	});
+}
+
 // Mount an image; returns false if the file is not a disk image at all
 static bool mount_image(NSString *path, bool explain_non_images)
 {
-	switch (classify_image(path)) {
+	const image_kind kind = classify_image(path);
+	if (kind == IMAGE_MOUNTABLE || kind == IMAGE_DISK_COPY)
+		open_on_host_with_beige_box(path);
+	switch (kind) {
 		case IMAGE_MOUNTABLE:
 			DiskInsertImage(path.fileSystemRepresentation, is_cd_image(path));
 			return true;
@@ -329,10 +357,88 @@ static bool mount_image(NSString *path, bool explain_non_images)
 	}
 }
 
-static void insert_failed(const char *path, const char *reason)
+// Does another program (or macOS) keep this file locked?
+static bool is_locked(const char *path)
 {
-	NSString *name = [[NSString stringWithUTF8String:path] lastPathComponent];
-	show_alert([NSString stringWithFormat:@"Could not mount %@", name], [NSString stringWithUTF8String:reason]);
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_EXLOCK);
+	if (fd >= 0)
+		close(fd);
+	return fd < 0 && errno == EAGAIN;
+}
+
+static NSData *hdiutil(NSArray *args, bool *ok)
+{
+	NSTask *t = [[[NSTask alloc] init] autorelease];
+	NSPipe *out = [NSPipe pipe];
+	t.launchPath = @"/usr/bin/hdiutil";
+	t.arguments = args;
+	t.standardOutput = out;
+	t.standardError = [NSFileHandle fileHandleWithNullDevice];
+	*ok = false;
+	NSData *d = nil;
+	@try {
+		[t launch];
+		d = [out.fileHandleForReading readDataToEndOfFile];
+		[t waitUntilExit];
+		*ok = t.terminationStatus == 0;
+	} @catch (NSException *e) {
+	}
+	return d;
+}
+
+// Opening an old Mac's disk image in the host's Finder attaches it, but macOS can't read
+// the disk: nothing shows up, and the file stays locked until the host restarts.
+// Let go of it if no part of it is mounted. Returns why the image can't be used, or nil
+static NSString *release_from_host(NSString *path)
+{
+	NSString *busy = @"Another program on this Mac is using this disk image. Close it there first.";
+	bool ok;
+	NSData *d = hdiutil(@[@"info", @"-plist"], &ok);
+	NSDictionary *info = ok && d ? [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:NULL] : nil;
+	struct stat a, b;
+	if (![info isKindOfClass:[NSDictionary class]] || stat(path.fileSystemRepresentation, &a) < 0)
+		return busy;
+	for (NSDictionary *image in info[@"images"]) {
+		NSString *p = image[@"image-path"];
+		if (p == nil)
+			continue;
+		// macOS remembers where the file was: it may have been moved since
+		bool same = stat(p.fileSystemRepresentation, &b) == 0 ? a.st_dev == b.st_dev && a.st_ino == b.st_ino
+			: [p.lastPathComponent isEqualToString:path.lastPathComponent];
+		if (!same)
+			continue;
+		NSString *device = nil;
+		for (NSDictionary *part in image[@"system-entities"]) {
+			if (part[@"mount-point"])
+				return @"This disk is open on this Mac's own desktop. Eject it there first.";
+			NSString *dev = part[@"dev-entry"];
+			if (dev && (device == nil || dev.length < device.length))		// The whole disk
+				device = dev;
+		}
+		if (device)
+			hdiutil(@[@"detach", device], &ok);
+	}
+	return is_locked(path.fileSystemRepresentation) ? busy : nil;
+}
+
+static void insert_failed(const char *cpath, bool read_only, const char *creason)
+{
+	NSString *path = [NSString stringWithUTF8String:cpath], *reason = [NSString stringWithUTF8String:creason];
+	NSString *title = [NSString stringWithFormat:@"Could not mount %@", path.lastPathComponent];
+	// Our own machine may have it too: then it's not the host's
+	if (strstr(creason, "in use") || !is_locked(cpath)) {
+		show_alert(title, reason);
+		return;
+	}
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		@autoreleasepool {
+			NSString *problem = release_from_host(path);
+			if (problem)
+				show_alert(title, problem);
+			else
+				DiskInsertImage(path.fileSystemRepresentation, read_only);
+		}
+	});
 }
 
 void BeigeBoxHandleDrop(const char *cpath)
@@ -592,6 +698,7 @@ void BeigeBoxMenusTick(bool coherence)
 - (void)openSettings:(id)sender;
 - (void)showLauncher:(id)sender;
 - (void)mountImage:(id)sender;
+- (void)forceQuit:(id)sender;
 - (void)openShared:(id)sender;
 - (void)toggleCoherence:(id)sender;
 - (void)toggleDriveIcons:(id)sender;
@@ -631,6 +738,32 @@ void BeigeBoxMenusTick(bool coherence)
 	[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:helper]
 										  configuration:config
 									  completionHandler:nil];
+}
+
+// Command-Option-Escape. macOS keeps it for itself, so it can't be typed in the old Mac.
+// The old Mac looks at which keys are down when Escape arrives, so go slowly
+- (void)forceQuit:(id)sender
+{
+	static bool busy = false;
+	if (busy)
+		return;
+	busy = true;
+	static const struct { double at; int key; bool down; } steps[] = {
+		{0, 0x37, true}, {0.05, 0x3a, true}, {0.15, 0x35, true},
+		{0.25, 0x35, false}, {0.35, 0x3a, false}, {0.4, 0x37, false}
+	};
+	for (const auto &s : steps) {
+		const int key = s.key;
+		const bool down = s.down, last = &s == &steps[5];
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s.at * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			if (down)
+				ADBKeyDown(key);
+			else
+				ADBKeyUp(key);
+			if (last)
+				busy = false;
+		});
+	}
 }
 
 - (void)mountImage:(id)sender
@@ -752,10 +885,43 @@ void BeigeBoxBrowseDisk(const char *path)
 
 static FSEventStreamRef shared_stream = NULL;
 
-static void shared_changed(ConstFSEventStreamRef, void *, size_t, void *, const FSEventStreamEventFlags *,
+// Files arrive in bursts, and may still be downloading: wait until it's been quiet
+static void mark_shared_images(double delay)
+{
+	static std::atomic<int> latest(0);
+	const int now = ++latest;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+		dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+			@autoreleasepool {
+				if (now == latest)
+					open_on_host_with_beige_box(shared_folder());
+			}
+		});
+}
+
+static void shared_changed(ConstFSEventStreamRef, void *, size_t count, void *paths, const FSEventStreamEventFlags *flags,
 						   const FSEventStreamEventId *)
 {
 	ExtFSHostChanged();
+	// Not for each file the old Mac writes there, only for new names that could be images
+	static const char *const extensions[] = {"img", "image", "dsk", "hfv", "iso", "toast", "cdr", "dc42"};
+	for (size_t i = 0; i < count; i++) {
+		if (flags[i] & kFSEventStreamEventFlagItemIsDir) {
+			if (flags[i] & kFSEventStreamEventFlagItemRenamed) {		// A whole folder came in
+				mark_shared_images(3);
+				return;
+			}
+			continue;
+		}
+		if (!(flags[i] & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRenamed)))
+			continue;
+		const char *ext = strrchr(((const char **)paths)[i], '.');
+		for (const char *e : extensions)
+			if (ext && strcasecmp(ext + 1, e) == 0) {
+				mark_shared_images(3);
+				return;
+			}
+	}
 }
 
 static void watch_shared_folder(void)
@@ -770,6 +936,7 @@ static void watch_shared_folder(void)
 		FSEventStreamSetDispatchQueue(shared_stream, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
 		FSEventStreamStart(shared_stream);
 	}
+	mark_shared_images(5);
 }
 
 
@@ -1060,6 +1227,11 @@ static void open_program(NSString *path)
 void GuestFileNotFound(const std::string &name)
 {
 	NSString *n = [[[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSMacOSRomanStringEncoding] autorelease];
+#ifdef SHEEPSHAVER
+	show_alert([NSString stringWithFormat:@"Could not open %@", n],
+		@"Mac apps for old programs only work with a 68K Mac for now. Open it in the old Mac instead.");
+	return;
+#endif
 	show_alert([NSString stringWithFormat:@"Could not find %@", n],
 		@"It may have been moved or renamed, or its disk isn\u2019t mounted. Make a new Mac app for it in the disk browser.");
 }
@@ -1081,6 +1253,39 @@ static void listen_for_programs(void)
 		}];
 }
 
+/*
+ *  Disk images opened in the host's Finder (see BeigeBox/Launcher/HostOpen.swift)
+ */
+
+static NSString *const MOUNT_NOTIFICATION = @"io.github.brianpeat.beigebox.mount";
+
+static void mount_from_host(NSString *path)
+{
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		@autoreleasepool {
+			mount_image(path, true);
+		}
+	});
+}
+
+static void listen_for_images(void)
+{
+	// Started for one?
+	const char *first = getenv("BEIGEBOX_MOUNT");
+	if (first && *first)
+		mount_from_host([NSString stringWithUTF8String:first]);
+	[[NSDistributedNotificationCenter defaultCenter] addObserverForName:MOUNT_NOTIFICATION object:prefs_file queue:nil
+		usingBlock:^(NSNotification *note) {
+			NSArray *paths = note.userInfo[@"paths"];
+			if (![paths isKindOfClass:[NSArray class]])
+				return;
+			BeigeBoxBringForward();
+			for (NSString *path in paths)
+				if ([path isKindOfClass:[NSString class]])
+					mount_from_host(path);
+		}];
+}
+
 void BeigeBoxInstallMenu(const char *prefs_path)
 {
 	@autoreleasepool {
@@ -1090,6 +1295,7 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			prefs_file = [[NSString alloc] initWithUTF8String:prefs_path];
 		DiskSetInsertFailedCallback(insert_failed);
 		listen_for_programs();
+		listen_for_images();
 		watch_shared_folder();
 
 		NSMenu *main_menu = [NSApp mainMenu];
@@ -1120,6 +1326,11 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			[item setAction:@selector(openSettings:)];
 			[item setEnabled:YES];
 			settings_item = item;
+
+			NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"Force Quit in the Old Mac\u2026"
+				action:@selector(forceQuit:) keyEquivalent:@""];
+			quit.target = actions;
+			[app_menu insertItem:quit atIndex:[app_menu indexOfItem:item] + 1];
 		}
 
 		// Disks menu (no key equivalents: Command keys belong to the emulated Mac)
@@ -1133,6 +1344,7 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			top.submenu = disks;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)1, [main_menu numberOfItems])];
 
+#ifndef SHEEPSHAVER		// These change the old Mac's 68K code
 			NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
 			add_item(view, @"Coherence", @selector(toggleCoherence:), @"");
 			add_item(view, @"Drive Icons on the Desktop in Coherence", @selector(toggleDriveIcons:), @"");
@@ -1149,6 +1361,7 @@ void BeigeBoxInstallMenu(const char *prefs_path)
 			top = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
 			top.submenu = view;
 			[main_menu insertItem:top atIndex:MIN((NSInteger)2, [main_menu numberOfItems])];
+#endif
 
 			top = [[NSMenuItem alloc] initWithTitle:@"Printing" action:nil keyEquivalent:@""];
 			top.submenu = HostPrintingMenu();

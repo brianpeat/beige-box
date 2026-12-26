@@ -21,6 +21,7 @@ struct Snapshot {
     var info: Info
 
     private static let infoFile = "Info.json"
+    private static let memories = ["xpram", "nvram"]        // PRAM, of a 68K Mac and of a Power Mac
     private func file(_ name: String) -> String { (folder as NSString).appendingPathComponent(name) }
 
     static func folder(of m: Machine) -> String { (m.folder as NSString).appendingPathComponent("Snapshots") }
@@ -79,7 +80,7 @@ struct Snapshot {
                     try fm.copyItem(atPath: p, toPath: (work as NSString).appendingPathComponent(file))
                     saved.append(SavedDisk(path: p, file: file))
                 }
-                for f in ["prefs", "xpram"] {
+                for f in ["prefs"] + Snapshot.memories {
                     let from = (m.folder as NSString).appendingPathComponent(f)
                     if fm.fileExists(atPath: from) {
                         try fm.copyItem(atPath: from, toPath: (work as NSString).appendingPathComponent(f))
@@ -137,9 +138,9 @@ struct Snapshot {
                     try prepare(d.path) { try fm.copyItem(atPath: file(d.file), toPath: $0) }
                 }
                 try prepare(m.prefsPath) { try prefs.write(to: $0) }
-                if fm.fileExists(atPath: file("xpram")) {
-                    try prepare((m.folder as NSString).appendingPathComponent("xpram")) {
-                        try fm.copyItem(atPath: file("xpram"), toPath: $0)
+                for f in Snapshot.memories where fm.fileExists(atPath: file(f)) {
+                    try prepare((m.folder as NSString).appendingPathComponent(f)) {
+                        try fm.copyItem(atPath: file(f), toPath: $0)
                     }
                 }
                 // Then change places

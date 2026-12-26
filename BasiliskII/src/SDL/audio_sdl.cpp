@@ -39,7 +39,7 @@
 #include "bincue.h"
 #endif
 
-#if defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+#if defined(HAVE_FRAMEWORK_COREMIDI)
 #include "beigebox_ui.h"
 #endif
 
@@ -87,7 +87,7 @@ static std::string sound_output(void)
 	const char *pref = PrefsFindString("soundoutput");
 	if (pref && *pref)
 		return strcmp(pref, "system") ? pref : "";
-#if defined(HAVE_FRAMEWORK_COREMIDI) && !defined(SHEEPSHAVER)
+#if defined(HAVE_FRAMEWORK_COREMIDI)
 	return BeigeBoxSoundOutput();
 #else
 	return "";

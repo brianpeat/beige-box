@@ -15,6 +15,23 @@ struct ROMInfo {
     let checksum: UInt32        // Stored in its first four bytes; tells ROMs apart
     let version: Int
     let intact: Bool            // The stored checksum is that of the contents
+    let family: String          // Of a Power Mac ROM: "TNT", "Gazelle"... "" = not one
+
+    static let powerSize = 4096 << 10
+    static let fileROM = "Mac OS ROM"       // The family of the file in later systems' System Folders
+    // What SheepShaver can start. It has code for Gossamer too, but that didn't start here.
+    static let powerFamilies = ["TNT", "Alchemy", "Zanzibar", "Gazelle", fileROM]
+
+    // Does a machine with this ROM need the PowerPC emulator? Beige Box's main program
+    // decides in the same way (is_power_mac() in Starter/main.c).
+    static func isPowerPC(_ path: String) -> Bool {
+        let real = (path as NSString).resolvingSymlinksInPath
+        guard let a = try? FileManager.default.attributesOfItem(atPath: real), let size = a[.size] as? Int else { return false }
+        if size == powerSize { return true }
+        guard let f = FileHandle(forReadingAtPath: real) else { return false }
+        defer { try? f.close() }
+        return (try? f.read(upToCount: 11)) == Data("<CHRP-BOOT>".utf8)
+    }
 
     // What's reported about a ROM's problems in Basilisk II (by its users; not tested here)
     struct Problems: OptionSet {
@@ -67,8 +84,19 @@ struct ROMInfo {
         0xE33B2724: Model("PowerBook 160, 165, 180", "68030", .noStart),
         0xB6909089: Model("PowerBook 520, 540", "68LC040", .noStart),
         0x9FEB69B3: Model("Power Macintosh 6100, 7100, 8100", "PowerPC 601"),
+        0x63ABFD3F: Model("Power Macintosh 5200, 5300, 6200, 6300", "PowerPC 603"),
+        0x9630C68B: Model("Power Macintosh 7200, 7500, 8500, 9500", "PowerPC 601 or 604"),
+        0x96CD923D: Model("Power Macintosh 7200, 7500, 8500, 9500", "PowerPC 601 or 604"),
+        0x960E4BE9: Model("Power Macintosh 7300, 7600, 8600, 9600", "PowerPC 604e"),
+        0x960FC647: Model("Power Macintosh 8600, 9600", "PowerPC 604e"),
+        0x6F5724C0: Model("Performa 6400", "PowerPC 603e"),
+        0x6E92FE08: Model("Power Macintosh 6500", "PowerPC 603e"),
+        0x78F57389: Model("Power Macintosh G3", "PowerPC 750 (G3)"),
+        0x79D68D63: Model("Power Macintosh G3", "PowerPC 750 (G3)"),
     ]
     static let recommended: UInt32 = 0xF1ACAD13
+    static let wrongFile = "A ROM that Beige Box can use is exactly 512 KB, 1 MB or (a Power Mac\u{2019}s) 4 MB, "
+        + "or it\u{2019}s the \u{201C}Mac OS ROM\u{201D} file from the System Folder of Mac OS 8.5 or later."
 
     static let sizes = [64, 128, 256, 512, 1024, 2048, 3072, 4096].map { $0 << 10 }
 
@@ -76,9 +104,16 @@ struct ROMInfo {
     init?(path: String) {
         let real = (path as NSString).resolvingSymlinksInPath
         guard let a = try? FileManager.default.attributesOfItem(atPath: real), let size = a[.size] as? Int,
-              ROMInfo.sizes.contains(size), let d = FileManager.default.contents(atPath: real), d.count == size
+              ROMInfo.sizes.contains(size) || ROMInfo.isPowerPC(real),
+              let d = FileManager.default.contents(atPath: real), d.count == size
         else { return nil }
         self.path = path
+        if size == ROMInfo.powerSize {      // The same places as in PatchROM() in SheepShaver's rom_patches.cpp
+            let name = String(decoding: d[(d.startIndex + 0x30d064)...].prefix(16).prefix { $0 != 0 }, as: UTF8.self)
+            family = name.hasPrefix("Boot ") ? String(name.dropFirst(5).prefix { $0.isLetter }) : "?"
+        } else {
+            family = ROMInfo.sizes.contains(size) ? "" : ROMInfo.fileROM
+        }
         self.size = size
         checksum = UInt32(be32(d, 0))
         version = be16(d, 8)
@@ -86,14 +121,20 @@ struct ROMInfo {
         d.withUnsafeBytes { b in
             for i in stride(from: 4, to: size - 1, by: 2) { sum = sum &+ (UInt32(b[i]) << 8 | UInt32(b[i + 1])) }
         }
-        intact = sum == checksum
+        // Later Power Mac ROMs keep other sums; the first one covers only a part of them
+        intact = sum == checksum || !family.isEmpty
     }
 
-    var model: Model? { ROMInfo.known[checksum] }
+    var model: Model? {
+        if family == ROMInfo.fileROM { return Model("Mac OS ROM file, from a system CD", "PowerPC") }
+        return ROMInfo.known[checksum]
+    }
+    var isPowerPC: Bool { !family.isEmpty }
     var fileName: String { (path as NSString).lastPathComponent }
 
     // The same test as CheckROM() in rom_patches.cpp
-    var works: Bool { (size == 512 << 10 || size == 1024 << 10) && version == 0x067c }
+    var works: Bool { isPowerPC ? ROMInfo.powerFamilies.contains(family) : works68K }
+    private var works68K: Bool { (size == 512 << 10 || size == 1024 << 10) && version == 0x067c }
 
     // "Quadra 610, 650, 800 (Quadra650.ROM)"
     var title: String {
@@ -103,14 +144,24 @@ struct ROMInfo {
     }
 
     // Best first
-    var rank: Int { !works ? 3 : !intact ? 2 : checksum == ROMInfo.recommended ? 0 : 1 }
+    var rank: Int { !works ? 4 : !intact ? 3 : checksum == ROMInfo.recommended ? 0 : isPowerPC ? 2 : 1 }
+
+    // The systems it can run
+    var systems: String {
+        !isPowerPC ? "System 7.0 to Mac OS 8.1"
+            : family == ROMInfo.fileROM ? "Mac OS 8.5 to 9.0.4" : "System 7.6 to Mac OS 9.0.4"
+    }
 
     var status: String {
         if !works {
-            return version == 0x077d && size == 4096 << 10
-                ? "Won\u{2019}t start: this is a Power Macintosh ROM. Beige Box is a 68k Mac."
-                : "Won\u{2019}t start: Beige Box needs a \u{201C}32-bit clean\u{201D} ROM of 512 KB or 1 MB."
+            return isPowerPC
+                ? "Won\u{2019}t start: Beige Box can\u{2019}t use the ROM of this Power Mac. One from a 7300 to 9600, 6400 or 6500 works."
+                : "Won\u{2019}t start: Beige Box needs a \u{201C}32-bit clean\u{201D} ROM of 512 KB or 1 MB, or a Power Mac\u{2019}s, of 4 MB."
         }
+        if family == ROMInfo.fileROM {
+            return "Makes a Power Mac. Works with the system it came with, Mac OS 8.5 or later; tested with the one from Mac OS 8.6."
+        }
+        if isPowerPC { return "Makes a Power Mac. Tested with Mac OS 7.6.1 and 8.6." }
         if !intact { return "The file seems to be damaged or changed, so it may not start." }
         if let p = model?.problems, !p.isEmpty {
             let all = [p.contains(.noStart) ? "it doesn\u{2019}t start" : nil,

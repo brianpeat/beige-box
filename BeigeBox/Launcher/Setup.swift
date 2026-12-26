@@ -108,7 +108,7 @@ final class SetupController: NSObject, NSWindowDelegate {
 
     private let nameField = NSTextField(string: "")
     private let ramPopup = NSPopUpButton()
-    private let ramSizes = [14, 32, 64, 128]
+    private var ramSizes: [Int] = []
     private let summary = NSTextField(wrappingLabelWithString: "")
 
     override init() {
@@ -156,11 +156,19 @@ final class SetupController: NSObject, NSWindowDelegate {
         for v in [NSTextField(labelWithString: "New hard disk:"), newDiskName, newDiskSize] { newDiskRow.addArrangedSubview(v) }
         nameField.stringValue = Machine.uniqueName("My Mac")
         nameField.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        ramPopup.addItems(withTitles: ramSizes.map { "\($0) MB" })
-
         // The best ROM there is already
         rom = ROMFolder.all(and: []).filter { $0.works }.min { $0.rank < $1.rank }
+        fillMemory()
         show(0)
+    }
+
+    private var isPowerPC: Bool { rom?.isPowerPC == true }
+
+    private func fillMemory() {
+        ramSizes = isPowerPC ? [32, 64, 128, 256, 512] : [14, 32, 64, 128]
+        ramPopup.removeAllItems()
+        ramPopup.addItems(withTitles: ramSizes.map { "\($0) MB" })
+        ramPopup.selectItem(at: isPowerPC ? 2 : 0)
     }
 
     private func text(_ s: String) -> NSTextField {
@@ -178,10 +186,11 @@ final class SetupController: NSObject, NSWindowDelegate {
             titleLabel.stringValue = "Add a Mac ROM"
             views = [text("Every Mac had a ROM chip with part of its system in it. Beige Box needs a copy of one, from a Mac you own. "
                           + "It can\u{2019}t come with one, because ROMs belong to Apple.\n\n"
-                          + "A Quadra 610, 650 or 800 ROM works best. The file is exactly 1 MB."), romBox, romStatus]
+                          + "The ROM decides which kind of Mac it is. For most older programs, a Quadra 610, 650 or 800 ROM works best (1 MB). "
+                          + "For programs that need a Power Mac, use the ROM of a 7300, 7600, 8600, 9600, 6400 or 6500 (4 MB)."), romBox, romStatus]
         case 1:
             titleLabel.stringValue = "Choose a System"
-            views = [text("Your Mac needs a disk to start from, with System 7.5 to Mac OS 8.1 on it."),
+            views = [text("Your Mac needs a disk to start from, with \(isPowerPC ? rom!.systems : "System 7.5 to Mac OS 8.1") on it."),
                      haveDisk, install, diskBox, diskStatus, newDiskRow]
         default:
             titleLabel.stringValue = "Name Your Mac"
@@ -189,7 +198,9 @@ final class SetupController: NSObject, NSWindowDelegate {
                                           [NSTextField(labelWithString: "Memory:"), ramPopup]])
             grid.column(at: 0).xPlacement = .trailing
             grid.rowAlignment = .firstBaseline
-            views = [grid, text("14 MB is the safest choice for music and other programs from the 1980s."), summary]
+            grid.column(at: 0).width = 60           // Or it may stretch
+            views = [grid, text(isPowerPC ? "128 MB is plenty for most programs."
+                                : "14 MB is the safest choice for music and other programs from the 1980s."), summary]
         }
         for v in views {
             page.addArrangedSubview(v)
@@ -244,10 +255,12 @@ final class SetupController: NSObject, NSWindowDelegate {
 
     private func choseROM(_ file: String) {
         guard let r = ROMInfo(path: file) else {
-            alert("This isn\u{2019}t a Mac ROM file", "A ROM that Beige Box can use is exactly 512 KB or 1 MB.")
+            alert("This isn\u{2019}t a Mac ROM file", ROMInfo.wrongFile)
             return
         }
+        let kind = isPowerPC
         rom = r
+        if isPowerPC != kind { fillMemory() }
         update()
     }
 

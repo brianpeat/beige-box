@@ -43,6 +43,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let ramPopup = NSPopUpButton()
     let lowCheck = NSButton(checkboxWithTitle: "Keep older programs below 16 MB", target: nil, action: nil)
     var lowRows: [NSGridRow] = []
+    var rows68K: [NSGridRow] = []  // What a Power Mac doesn't have
+    var isPowerPC = false          // Decided by the ROM
+    let limitsNote = NSTextField(wrappingLabelWithString: "")
     let sizePopup = NSPopUpButton()
     let modePopup = NSPopUpButton()
     let depthPopup = NSPopUpButton()
@@ -54,7 +57,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let networkCheck = NSButton(checkboxWithTitle: "Internet access for the emulated Mac", target: nil, action: nil)
     let proxyCheck = NSButton(checkboxWithTitle: "Web proxy for old browsers", target: nil, action: nil)
 
-    let ramSizes = [4, 8, 12, 14, 16, 24, 32, 64, 128, 256]
+    let ramSizes = [4, 8, 12, 14, 16, 24, 32, 64, 128, 256, 512]
     let screenSizes = ["512x384", "640x480", "800x600", "832x624", "1024x768", "1152x870",
                        "1280x960", "1280x1024", "1440x900", "1600x1200", "1920x1080"]
     let processors = [("68020", 2), ("68030", 3), ("68040", 4)]
@@ -212,6 +215,10 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         machineTab.cell(for: scroll)?.row?.cell(at: 0).yPlacement = .top
         lowRows = [lowCheck, lowNote].compactMap { machineTab.cell(for: $0)?.row }
 
+        let modelNote = note("Mac OS 8 needs the 68040 and the Quadra 900. The old Mac calls itself by this model, whatever the ROM.")
+        limitsNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        limitsNote.textColor = .secondaryLabelColor
+        limitsNote.preferredMaxLayoutWidth = 440
         let romTab = grid([
             [label("ROM:"), romPopup],
             [empty, row([button("Add ROM\u{2026}", #selector(addROM)), button("Open ROMs Folder", #selector(openROMs))])],
@@ -220,10 +227,12 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             [label("Processor:"), cpuPopup],
             [empty, fpuCheck],
             [label("Mac model:"), modelPopup],
-            [empty, note("Mac OS 8 needs the 68040 and the Quadra 900. The old Mac calls itself by this model, whatever the ROM.")],
+            [empty, modelNote],
             [label("Speed:"), note("As fast as this computer can go. There is no clock speed to set.")],
-            [label("Limits:"), note("System 7.0 to Mac OS 8.1. Programs that need a PowerPC processor don't run.")],
+            [label("Limits:"), limitsNote],
         ])
+        rows68K = [cpuPopup, fpuCheck, modelPopup, modelNote].compactMap { romTab.cell(for: $0)?.row }
+            + [depthPopup].compactMap { machineTab.cell(for: $0)?.row }
         for v in [romSpecs] { romTab.cell(for: v)?.row?.cell(at: 0).yPlacement = .top }
 
         let communicationTab = grid([
@@ -294,7 +303,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             modelPopup.addItem(withTitle: "Other (\(model))")
             modelPopup.selectItem(at: models.count)
         }
-        fillROMs()
         cpuChanged()
 
         soundPopup.addItem(withTitle: "Same as in Beige Box Preferences")
@@ -346,6 +354,22 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         proxyCheck.state = (prefs.value("webproxy") ?? "true") == "false" ? .off : .on
         lowCheck.state = prefs.value("nolowlaunch") == "true" ? .off : .on
         portChanged()
+        fillROMs()
+        showKind()
+    }
+
+    // A 68K Mac or a Power Mac: show only what it has
+    func showKind() {
+        isPowerPC = ROMInfo.isPowerPC(rom)
+        for r in rows68K { r.isHidden = isPowerPC }
+        for (i, mb) in ramSizes.enumerated() { ramPopup.item(at: i)?.isHidden = isPowerPC ? mb < 32 : mb > 256 }
+        if ramPopup.selectedItem?.isHidden == true { ramPopup.selectItem(at: ramSizes.firstIndex(of: isPowerPC ? 128 : 64)!) }
+        wheelPopup.item(at: 0)?.isHidden = isPowerPC            // That's done with 68K code
+        if isPowerPC, wheelPopup.indexOfSelectedItem == 0 { wheelPopup.selectItem(at: 1) }
+        limitsNote.stringValue = isPowerPC
+            ? "\(ROMInfo(path: rom)?.systems ?? "System 7.6 to Mac OS 9.0.4"). Coherence, OS X windows, menus that stay open, window resizing and Mac apps for old programs only work with a 68K Mac."
+            : "System 7.0 to Mac OS 8.1. For programs that need a PowerPC processor, use a Power Mac\u{2019}s ROM (in a machine of its own)."
+        ramChanged()
     }
 
     // "tcp:8080::80" in the file is "8080:80" in the window. Anything else is shown as it is.
@@ -394,7 +418,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         }
         if disks.isEmpty {
             tabs.selectTabViewItem(withIdentifier: "Machine")
-            alert("Add a startup disk", "Add a disk image with System 7 (or Mac OS 8.1) installed.")
+            alert("Add a startup disk", "Add a disk image with a system installed.")
             return
         }
         guard let forwards = redirs() else {
@@ -571,6 +595,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     @objc func romChanged() {
         rom = romPopup.selectedItem?.representedObject as? String ?? rom
         fillROMs()
+        showKind()
     }
 
     // A 68040 always has an FPU
@@ -585,12 +610,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         p.message = "Choose a Mac ROM file."
         guard p.runModal() == .OK, let file = p.url?.path else { return }
         guard ROMInfo(path: file) != nil else {
-            alert("This isn\u{2019}t a Mac ROM file", "A ROM that Beige Box can use is exactly 512 KB or 1 MB.")
+            alert("This isn\u{2019}t a Mac ROM file", ROMInfo.wrongFile)
             return
         }
         if file.hasPrefix(ROMFolder.path + "/") {
             rom = file
             fillROMs()
+            showKind()
             return
         }
         let a = NSAlert()
@@ -604,6 +630,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             do {
                 self.rom = answer == .alertFirstButtonReturn ? try ROMFolder.add(file) : file
                 self.fillROMs()
+                self.showKind()
             } catch {
                 DispatchQueue.main.async { self.alert("Could not copy the ROM", error.localizedDescription) }
             }
@@ -665,7 +692,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
 
     @objc func ramChanged() {
         let mb = ramSizes[max(ramPopup.indexOfSelectedItem, 0)]
-        for r in lowRows { r.isHidden = mb <= 16 }     // Below that there's nothing to choose
+        for r in lowRows { r.isHidden = mb <= 16 || isPowerPC }     // Then there's nothing to choose
     }
 
     @objc func portMenuOpens(_ n: Notification) {

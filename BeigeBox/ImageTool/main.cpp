@@ -13,6 +13,9 @@
  *                                         or prints the reason if it can't. The name has the disk's
  *                                         checksum in it: converting it again finds the same file
  *
+ *  beigebox-image old <image>             prints "yes" if it's an old Mac's disk that today's macOS
+ *                                         can't read, or "no"
+ *
  *  Handles Disk Copy 4.2 and Disk Copy 6 (NDIF) images: uncompressed, ADC (Disk Copy)
  *  and ShrinkWrap 3, also inside MacBinary files. An NDIF image keeps the map of its
  *  blocks in the resource fork ('bcem' 128), so a copy that lost it can't be read.
@@ -471,24 +474,84 @@ static bool is_ordinary_disk(const char *path)
 	return has_volume(head, size) && !(head[0] < 64 && head[0x52] == 1 && head[0x53] == 0);
 }
 
+static const char *image_kind(const char *path)
+{
+	if (is_ordinary_disk(path))
+		return "none";
+	Forks f = read_forks(path);
+	Bytes map = resource(f.rsrc, "bcem");
+	if (!map.empty())
+		return map_is_plain(map, f.data) ? "plain" : "convert";
+	if (is_disk_copy_42(f.data) || (is_macbinary(read_file(path)) && has_volume(f.data, f.data.size())))
+		return "convert";
+	if ((typed_as_packed(path) || starts_like_volume(f.data)) && !has_volume(f.data, f.data.size()))
+		return "damaged";
+	return "none";
+}
+
+static Bytes read_at(FILE *f, uint64_t at, size_t size)
+{
+	Bytes d(size);
+	fseeko(f, at, SEEK_SET);
+	d.resize(fread(d.data(), 1, size, f));
+	return d;
+}
+
+// Is there an HFS or MFS volume here? Not the kind that only wraps an HFS+ one
+static bool old_volume(FILE *f, uint64_t at)
+{
+	Bytes v = read_at(f, at + 1024, 512);
+	if (v.size() < 512)
+		return false;
+	return (v[0] == 0xd2 && v[1] == 0xd7)
+		|| (v[0] == 'B' && v[1] == 'D' && !(v[124] == 'H' && (v[125] == '+' || v[125] == 'X')));
+}
+
+static bool is_old_disk(const char *path)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		throw Failure("The file could not be opened.");
+	fseeko(f, 0, SEEK_END);
+	const uint64_t size = ftello(f);
+	const Bytes end = size >= 512 ? read_at(f, size - 512, 4) : Bytes(), cd = read_at(f, 32769, 5), head = read_at(f, 0, 514);
+	bool old = false, other = size < 400 * 1024
+		|| (end.size() == 4 && !memcmp(end.data(), "koly", 4))		// Modern .dmg
+		|| (cd.size() == 5 && !memcmp(cd.data(), "CD001", 5));		// A CD that macOS reads the PC half of
+	if (!other && head.size() == 514 && head[512] == 'P' && head[513] == 'M') {
+		uint32_t count = 1;
+		for (uint32_t i = 1; i <= count && i <= 64; i++) {
+			Bytes p = read_at(f, i * 512ull, 512);
+			if (p.size() < 512 || p[0] != 'P' || p[1] != 'M')
+				break;
+			count = be(p, 4);
+			if (memcmp(&p[48], "Apple_HFS", 9) != 0)
+				continue;
+			if (old_volume(f, be(p, 8) * 512ull))
+				old = true;
+			else
+				other = true;
+		}
+	} else if (!other)
+		old = old_volume(f, 0);
+	fclose(f);
+	if (other)
+		return false;
+	if (size > 256 << 20)		// Too big for one of Disk Copy's packed images
+		return old;
+	const std::string kind = image_kind(path);
+	return kind == "convert" || (old && kind != "damaged");
+}
+
 int main(int argc, char **argv)
 {
 	try {
 		if (argc == 3 && !strcmp(argv[1], "kind")) {
-			if (is_ordinary_disk(argv[2])) {
-				puts("none");
-				return 0;
-			}
-			Forks f = read_forks(argv[2]);
-			Bytes map = resource(f.rsrc, "bcem");
-			const char *kind = "none";
-			if (!map.empty())
-				kind = map_is_plain(map, f.data) ? "plain" : "convert";
-			else if (is_disk_copy_42(f.data) || (is_macbinary(read_file(argv[2])) && has_volume(f.data, f.data.size())))
-				kind = "convert";
-			else if ((typed_as_packed(argv[2]) || starts_like_volume(f.data)) && !has_volume(f.data, f.data.size()))
-				kind = "damaged";
-			puts(kind);
+			puts(image_kind(argv[2]));
+			return 0;
+		}
+		if (argc == 3 && !strcmp(argv[1], "old")) {
+			puts(is_old_disk(argv[2]) ? "yes" : "no");
 			return 0;
 		}
 		if (argc == 4 && !strcmp(argv[1], "convert")) {
@@ -532,7 +595,7 @@ int main(int argc, char **argv)
 			puts(path.c_str());
 			return 0;
 		}
-		fputs("usage: beigebox-image kind <image> | convert <image> <folder>\n", stderr);
+		fputs("usage: beigebox-image kind <image> | old <image> | convert <image> <folder>\n", stderr);
 		return 2;
 	} catch (const std::exception &e) {
 		fputs(e.what(), stderr);

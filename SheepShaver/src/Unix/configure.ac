@@ -647,6 +647,7 @@ AC_CHECK_FRAMEWORK(AudioUnit, [#include <AudioUnit/AudioUnit.h>])
 AC_CHECK_FRAMEWORK(AudioToolbox, [#include <AudioToolbox/AudioToolbox.h>])
 AC_CHECK_FRAMEWORK(AppKit, [])
 AC_CHECK_FRAMEWORK(Metal, [])
+AC_CHECK_FRAMEWORK(CoreMIDI, [#include <CoreMIDI/CoreMIDI.h>])
 
 dnl Select system-dependant sources.
 SERIALSRC=serial_unix.cpp
@@ -698,6 +699,14 @@ darwin*)
   if [[ "x$WANT_ESD" = "xno" -a "x$ac_cv_framework_CoreAudio" = "xyes" -a "x$WANT_SDL_AUDIO" = "xno" ]]; then
     AUDIOSRC="../MacOSX/audio_macosx.cpp ../MacOSX/AudioBackEnd.cpp ../MacOSX/AudioDevice.cpp ../MacOSX/MacOSX_sound_if.cpp"
     OSX_CORE_AUDIO="-DOSX_CORE_AUDIO"
+  fi
+  dnl Beige Box: what it adds to Basilisk II, as far as it works here
+  if [[ "x$ac_cv_framework_CoreMIDI" = "xyes" ]]; then
+    B2=../../../BasiliskII/src
+    BEIGEBOX_INCLUDES="-I$B2/MacOSX -I$B2/Unix -idirafter $B2/include"
+    BEIGEBOX_SRCS="beigebox_ppc.cpp $B2/Unix/serial_link.cpp $B2/Unix/keyspan_usb.cpp $B2/Unix/midi_monitor.cpp \
+      $B2/MacOSX/midi_coremidi.cpp $B2/MacOSX/beigebox_ui.mm $B2/MacOSX/host_printing.mm $B2/MacOSX/drive_icons.mm"
+    PREFSSRC="../dummy/prefs_dummy.cpp"
   fi
   ;;
 irix*)
@@ -1753,6 +1762,8 @@ AC_TRANSLATE_DEFINE(HAVE_LINKER_SCRIPT, "$ac_cv_linker_script_works",
 
 dnl Generate Makefile.
 AC_SUBST(PERL)
+AC_SUBST(BEIGEBOX_INCLUDES)
+AC_SUBST(BEIGEBOX_SRCS)
 AC_SUBST(USE_DYNGEN, [$ac_cv_use_dyngen])
 AC_SUBST(USE_DYNGEN_PRECOMPILED, [$ac_cv_use_dyngen_precompiled])
 AC_SUBST(DYNGENSRCS)

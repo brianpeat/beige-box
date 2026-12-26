@@ -1,7 +1,8 @@
 // Beige Box Launcher: machines, prefs files and app paths.
 //
 // Each machine is a folder in ~/Library/Application Support/Beige Box/Machines,
-// named after the machine, holding a Basilisk II prefs file called "prefs".
+// named after the machine, holding a prefs file called "prefs". Its ROM decides
+// which emulator runs it: Basilisk II for a 68K Mac, SheepShaver for a Power Mac.
 
 import AppKit
 
@@ -150,6 +151,7 @@ struct Machine {
     var folder: String { (Paths.machines as NSString).appendingPathComponent(name) }
     var prefsPath: String { (folder as NSString).appendingPathComponent("prefs") }
     var prefs: PrefsFile { PrefsFile(path: prefsPath) }
+    var isPowerPC: Bool { ROMInfo.isPowerPC(prefs.value("rom") ?? "") }
 
     static func all() -> [Machine] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: Paths.machines)) ?? []
@@ -231,7 +233,7 @@ struct Machine {
         var out: [String: pid_t] = [:]
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
             let s = line.trimmingCharacters(in: .whitespaces)
-            guard s.contains("/Contents/MacOS/BasiliskII --config "),
+            guard ["BasiliskII", "SheepShaver"].contains(where: { s.contains("/Contents/MacOS/\($0) --config ") }),
                   let sp = s.firstIndex(of: " "), let pid = pid_t(s[..<sp]),
                   let r = s.range(of: "--config ") else { continue }
             var path = String(s[r.upperBound...])
@@ -242,11 +244,13 @@ struct Machine {
     }
 
     // Start this machine in a new Beige Box process
-    func start(completion: ((Error?) -> Void)? = nil) {
+    // and mount a disk image in it once it's up
+    func start(mounting image: String? = nil, completion: ((Error?) -> Void)? = nil) {
         guard let app = Paths.beigeBoxApp else { completion?(nil); return }
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.arguments = ["--machine", folder]
+        if let i = image { config.environment = ["BEIGEBOX_MOUNT": i] }
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: config) { _, error in
             DispatchQueue.main.async { completion?(error) }
         }
